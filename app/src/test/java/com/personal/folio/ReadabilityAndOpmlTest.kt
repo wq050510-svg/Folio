@@ -1,0 +1,105 @@
+package com.personal.folio
+
+import com.personal.folio.data.local.entity.FeedEntity
+import com.personal.folio.data.network.HttpClientSource
+import com.personal.folio.data.rss.FullTextExtractor
+import com.personal.folio.data.rss.OpmlProcessor
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReadabilityAndOpmlTest {
+
+    private val dummySource = object : HttpClientSource {
+        override fun getRssClient(): OkHttpClient = OkHttpClient()
+        override fun getAiClient(): OkHttpClient = OkHttpClient()
+    }
+
+    private val extractor = FullTextExtractor(dummySource)
+    private val opmlProcessor = OpmlProcessor()
+
+    @Test
+    fun readability4j_extractsMainArticleAndStripsNoise() {
+        val messyHtml = """
+            <!doctype html>
+            <html>
+              <head>
+                <title>Deep Ocean Carbon Sinks Explained</title>
+                <style>.ad { color: red; }</style>
+                <script>console.log('tracking pixel script should be removed');</script>
+              </head>
+              <body>
+                <header>
+                  <nav><a href="/home">Home</a> | <a href="/subscribe">Subscribe Now 99% OFF</a></nav>
+                </header>
+                <div class="advertisement">BUY CRYPTO NOW CLICK HERE</div>
+                <article>
+                  <h1>Deep Ocean Carbon Sinks Explained</h1>
+                  <p>The abyssal ocean absorbs roughly one quarter of annual anthropogenic carbon dioxide emissions, acting as a planetary thermal and chemical buffer across centuries.</p>
+                  <p>New autonomous Argo floats deployed across the Southern Ocean revealed unexpectedly strong winter mixing plumes that transport surface carbon two thousand meters downward.</p>
+                  <blockquote>Understanding deep circulation is essential to refining twenty-first-century climate projections.</blockquote>
+                  <p>Oceanographers emphasize that long-term monitoring arrays must remain funded to detect subtle shifts in overturning velocity.</p>
+                </article>
+                <footer>
+                  <p>Copyright 2026 Noise Footer Inc. Cookie preferences.</p>
+                </footer>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val extracted = extractor.extractFromHtml("https://science.example.org/ocean-carbon", messyHtml)
+        assertTrue(extracted.paragraphs.size >= 3)
+        assertTrue(extracted.plainText.contains("abyssal ocean absorbs roughly one quarter"))
+        assertTrue(extracted.plainText.contains("autonomous Argo floats"))
+        assertFalse(extracted.plainText.contains("tracking pixel script"))
+        assertFalse(extracted.plainText.contains("BUY CRYPTO NOW"))
+    }
+
+    @Test
+    fun opmlExportAndImport_roundTripPreservesCategoriesAndFeeds() {
+        val originalGrouped = linkedMapOf(
+            "科技与 AI" to listOf(
+                FeedEntity(
+                    title = "MIT Technology Review",
+                    feedUrl = "https://www.technologyreview.com/feed/",
+                    siteUrl = "https://www.technologyreview.com"
+                ),
+                FeedEntity(
+                    title = "Ars Technica & Science",
+                    feedUrl = "https://feeds.arstechnica.com/arstechnica/index",
+                    siteUrl = "https://arstechnica.com"
+                )
+            ),
+            "前沿科学" to listOf(
+                FeedEntity(
+                    title = "Nature Briefing",
+                    feedUrl = "https://www.nature.com/nature.rss",
+                    siteUrl = "https://www.nature.com"
+                )
+            ),
+            "综合媒体" to listOf(
+                FeedEntity(
+                    title = "The Economist",
+                    feedUrl = "https://www.economist.com/rss",
+                    siteUrl = "https://www.economist.com"
+                )
+            )
+        )
+
+        val opmlXml = opmlProcessor.exportOpml(originalGrouped)
+        assertTrue(opmlXml.contains("<opml version=\"2.0\">"))
+        assertTrue(opmlXml.contains("Ars Technica &amp; Science"))
+
+        val reimported = opmlProcessor.parseOpml(opmlXml)
+        assertEquals(4, reimported.size)
+
+        val byUrl = reimported.associateBy { it.feedUrl }
+        assertEquals("科技与 AI", byUrl["https://www.technologyreview.com/feed/"]?.categoryName)
+        assertEquals("Ars Technica & Science", byUrl["https://feeds.arstechnica.com/arstechnica/index"]?.title)
+        assertEquals("前沿科学", byUrl["https://www.nature.com/nature.rss"]?.categoryName)
+        assertEquals("综合媒体", byUrl["https://www.economist.com/rss"]?.categoryName)
+        assertEquals("https://www.economist.com", byUrl["https://www.economist.com/rss"]?.siteUrl)
+    }
+}

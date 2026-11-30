@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>Folio - 海外精选信源（需代理，34 源）</title>
+  </head>
+  <body>
+    <outline text="科技与 AI" title="科技与 AI">
+      <outline type="rss" text="MIT Technology Review [海外]" title="MIT Technology Review [海外]" xmlUrl="https://www.technologyreview.com/feed/" htmlUrl="https://www.technologyreview.com" />
+      <outline type="rss" text="OpenAI News [海外]" title="OpenAI News [海外]" xmlUrl="https://openai.com/news/rss.xml" htmlUrl="https://openai.com/news/" />
+      <outline type="rss" text="Google DeepMind Blog [海外]" title="Google DeepMind Blog [海外]" xmlUrl="https://deepmind.google/blog/rss.xml" htmlUrl="https://deepmind.google/discover/blog/" />
+      <outline type="rss" text="Simon Willison [海外]" title="Simon Willison [海外]" xmlUrl="https://simonwillison.net/atom/everything/" htmlUrl="https://simonwillison.net" />
+      <outline type="rss" text="Hacker News [海外]" title="Hacker News [海外]" xmlUrl="https://news.ycombinator.com/rss" htmlUrl="https://news.ycombinator.com" />
+    </outline>
+    <outline text="前沿科学" title="前沿科学">
+      <outline type="rss" text="Nature [海外]" title="Nature [海外]" xmlUrl="https://www.nature.com/nature.rss" htmlUrl="https://www.nature.com" />
+      <outline type="rss" text="Quanta Magazine [海外]" title="Quanta Magazine [海外]" xmlUrl="https://api.quantamagazine.org/feed/" htmlUrl="https://www.quantamagazine.org" />
+    </outline>
+    <outline text="政治与国际" title="政治与国际">
+      <outline type="rss" text="Foreign Affairs [海外]" title="Foreign Affairs [海外]" xmlUrl="https://www.foreignaffairs.com/rss.xml" htmlUrl="https://www.foreignaffairs.com" />
+      <outline type="rss" text="BBC World News [海外]" title="BBC World News [海外]" xmlUrl="https://feeds.bbci.co.uk/news/world/rss.xml" htmlUrl="https://www.bbc.com/news/world" />
+      <outline type="rss" text="The Diplomat [海外]" title="The Diplomat [海外]" xmlUrl="https://thediplomat.com/feed/" htmlUrl="https://thediplomat.com" />
+    </outline>
+    <outline text="经济与商业" title="经济与商业">
+      <outline type="rss" text="The Economist Leaders [海外]" title="The Economist Leaders [海外]" xmlUrl="https://www.economist.com/leaders/rss.xml" htmlUrl="https://www.economist.com/leaders" />
+      <outline type="rss" text="The Economist Finance [海外]" title="The Economist Finance [海外]" xmlUrl="https://www.economist.com/finance-and-economics/rss.xml" htmlUrl="https://www.economist.com/finance-and-economics" />
+      <outline type="rss" text="Financial Times World [海外]" title="Financial Times World [海外]" xmlUrl="https://www.ft.com/world?format=rss" htmlUrl="https://www.ft.com/world" />
+    </outline>
+    <outline text="人文与社会" title="人文与社会">
+      <outline type="rss" text="Aeon Essays [海外]" title="Aeon Essays [海外]" xmlUrl="https://aeon.co/feed.rss" htmlUrl="https://aeon.co" />
+      <outline type="rss" text="The New Yorker [海外]" title="The New Yorker [海外]" xmlUrl="https://www.newyorker.com/feed/everything" htmlUrl="https://www.newyorker.com" />
+      <outline type="rss" text="The Atlantic [海外]" title="The Atlantic [海外]" xmlUrl="https://www.theatlantic.com/feed/all/" htmlUrl="https://www.theatlantic.com" />
+    </outline>
+    <outline text="综合媒体" title="综合媒体">
+      <outline type="rss" text="NYT Home Page [海外]" title="NYT Home Page [海外]" xmlUrl="https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml" htmlUrl="https://www.nytimes.com" />
+    </outline>
+    <outline text="游戏" title="游戏">
+      <outline type="rss" text="Eurogamer [海外]" title="Eurogamer [海外]" xmlUrl="https://www.eurogamer.net/feed" htmlUrl="https://www.eurogamer.net" />
+      <outline type="rss" text="Polygon [海外]" title="Polygon [海外]" xmlUrl="https://www.polygon.com/rss/index.xml" htmlUrl="https://www.polygon.com" />
+      <outline type="rss" text="PC Gamer [海外]" title="PC Gamer [海外]" xmlUrl="https://www.pcgamer.com/rss/" htmlUrl="https://www.pcgamer.com" />
+      <outline type="rss" text="Rock Paper Shotgun [海外]" title="Rock Paper Shotgun [海外]" xmlUrl="https://www.rockpapershotgun.com/feed" htmlUrl="https://www.rockpapershotgun.com" />
+      <outline type="rss" text="Gematsu [海外]" title="Gematsu [海外]" xmlUrl="https://www.gematsu.com/feed" htmlUrl="https://www.gematsu.com" />
+      <outline type="rss" text="Game Developer [海外]" title="Game Developer [海外]" xmlUrl="https://www.gamedeveloper.com/rss.xml" htmlUrl="https://www.gamedeveloper.com" />
+    </outline>
+    <outline text="影视" title="影视">
+      <outline type="rss" text="IndieWire [海外]" title="IndieWire [海外]" xmlUrl="https://www.indiewire.com/feed/" htmlUrl="https://www.indiewire.com" />
+      <outline type="rss" text="RogerEbert.com [海外]" title="RogerEbert.com [海外]" xmlUrl="https://www.rogerebert.com/feed" htmlUrl="https://www.rogerebert.com" />
+      <outline type="rss" text="Letterboxd Journal [海外]" title="Letterboxd Journal [海外]" xmlUrl="https://letterboxd.com/journal/rss/" htmlUrl="https://letterboxd.com/journal/" />
+      <outline type="rss" text="Variety [海外]" title="Variety [海外]" xmlUrl="https://variety.com/feed/" htmlUrl="https://variety.com" />
+      <outline type="rss" text="The Hollywood Reporter [海外]" title="The Hollywood Reporter [海外]" xmlUrl="https://www.hollywoodreporter.com/feed/" htmlUrl="https://www.hollywoodreporter.com" />
+    </outline>
+    <outline text="旅游" title="旅游">
+      <outline type="rss" text="Atlas Obscura [海外]" title="Atlas Obscura [海外]" xmlUrl="https://www.atlasobscura.com/feeds/latest" htmlUrl="https://www.atlasobscura.com" />
+      <outline type="rss" text="Condé Nast Traveler [海外]" title="Condé Nast Traveler [海外]" xmlUrl="https://www.cntraveler.com/feed/rss" htmlUrl="https://www.cntraveler.com" />
+      <outline type="rss" text="NYT Travel [海外]" title="NYT Travel [海外]" xmlUrl="https://rss.nytimes.com/services/xml/rss/nyt/Travel.xml" htmlUrl="https://www.nytimes.com/section/travel" />
+      <outline type="rss" text="Roads &amp; Kingdoms [海外]" title="Roads &amp; Kingdoms [海外]" xmlUrl="https://roadsandkingdoms.com/feed/" htmlUrl="https://roadsandkingdoms.com" />
+      <outline type="rss" text="Tokyo Cheapo [海外]" title="Tokyo Cheapo [海外]" xmlUrl="https://tokyocheapo.com/feed/" htmlUrl="https://tokyocheapo.com" />
+      <outline type="rss" text="Skift Travel [海外]" title="Skift Travel [海外]" xmlUrl="https://skift.com/feed/" htmlUrl="https://skift.com" />
+    </outline>
+  </body>
+</opml>

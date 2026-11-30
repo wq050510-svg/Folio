@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>Folio - 游戏 / 影视 / 旅游专项精选（27 源）</title>
+  </head>
+  <body>
+    <outline text="游戏" title="游戏">
+      <outline type="rss" text="indienova 独立游戏 [直连]" title="indienova 独立游戏 [直连]" xmlUrl="https://indienova.com/feed/" htmlUrl="https://indienova.com" />
+      <outline type="rss" text="IGN 中国 [直连]" title="IGN 中国 [直连]" xmlUrl="https://www.ign.com.cn/feed.xml" htmlUrl="https://www.ign.com.cn" />
+      <outline type="rss" text="其乐 Keylol [直连]" title="其乐 Keylol [直连]" xmlUrl="https://keylol.com/forum.php?mod=rss" htmlUrl="https://keylol.com" />
+      <outline type="rss" text="巴哈姆特 GNN [直连]" title="巴哈姆特 GNN [直连]" xmlUrl="https://gnn.gamer.com.tw/rss.xml" htmlUrl="https://gnn.gamer.com.tw" />
+      <outline type="rss" text="Eurogamer [海外]" title="Eurogamer [海外]" xmlUrl="https://www.eurogamer.net/feed" htmlUrl="https://www.eurogamer.net" />
+      <outline type="rss" text="Polygon [海外]" title="Polygon [海外]" xmlUrl="https://www.polygon.com/rss/index.xml" htmlUrl="https://www.polygon.com" />
+      <outline type="rss" text="PC Gamer [海外]" title="PC Gamer [海外]" xmlUrl="https://www.pcgamer.com/rss/" htmlUrl="https://www.pcgamer.com" />
+      <outline type="rss" text="Rock Paper Shotgun [海外]" title="Rock Paper Shotgun [海外]" xmlUrl="https://www.rockpapershotgun.com/feed" htmlUrl="https://www.rockpapershotgun.com" />
+      <outline type="rss" text="Gematsu [海外]" title="Gematsu [海外]" xmlUrl="https://www.gematsu.com/feed" htmlUrl="https://www.gematsu.com" />
+      <outline type="rss" text="Game Developer [海外]" title="Game Developer [海外]" xmlUrl="https://www.gamedeveloper.com/rss.xml" htmlUrl="https://www.gamedeveloper.com" />
+    </outline>
+    <outline text="影视" title="影视">
+      <outline type="rss" text="豆瓣影评 [直连]" title="豆瓣影评 [直连]" xmlUrl="https://www.douban.com/feed/review/movie" htmlUrl="https://movie.douban.com/review/best/" />
+      <outline type="rss" text="迷影 Cinephilia [直连]" title="迷影 Cinephilia [直连]" xmlUrl="https://cinephilia.net/feed" htmlUrl="https://cinephilia.net" />
+      <outline type="rss" text="中新网文娱 [直连]" title="中新网文娱 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/ent.xml" htmlUrl="https://www.chinanews.com.cn/entertainment/" />
+      <outline type="rss" text="IndieWire [海外]" title="IndieWire [海外]" xmlUrl="https://www.indiewire.com/feed/" htmlUrl="https://www.indiewire.com" />
+      <outline type="rss" text="RogerEbert.com [海外]" title="RogerEbert.com [海外]" xmlUrl="https://www.rogerebert.com/feed" htmlUrl="https://www.rogerebert.com" />
+      <outline type="rss" text="Letterboxd Journal [海外]" title="Letterboxd Journal [海外]" xmlUrl="https://letterboxd.com/journal/rss/" htmlUrl="https://letterboxd.com/journal/" />
+      <outline type="rss" text="Variety [海外]" title="Variety [海外]" xmlUrl="https://variety.com/feed/" htmlUrl="https://variety.com" />
+      <outline type="rss" text="The Hollywood Reporter [海外]" title="The Hollywood Reporter [海外]" xmlUrl="https://www.hollywoodreporter.com/feed/" htmlUrl="https://www.hollywoodreporter.com" />
+    </outline>
+    <outline text="旅游" title="旅游">
+      <outline type="rss" text="背包客栈 [直连]" title="背包客栈 [直连]" xmlUrl="https://www.backpackers.com.tw/forum/external.php?type=RSS2" htmlUrl="https://www.backpackers.com.tw" />
+      <outline type="rss" text="中新网文化 [直连]" title="中新网文化 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/culture.xml" htmlUrl="https://www.chinanews.com.cn/cul/" />
+      <outline type="rss" text="中新网生活 [直连]" title="中新网生活 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/life.xml" htmlUrl="https://www.chinanews.com.cn/life/" />
+      <outline type="rss" text="Atlas Obscura [海外]" title="Atlas Obscura [海外]" xmlUrl="https://www.atlasobscura.com/feeds/latest" htmlUrl="https://www.atlasobscura.com" />
+      <outline type="rss" text="Condé Nast Traveler [海外]" title="Condé Nast Traveler [海外]" xmlUrl="https://www.cntraveler.com/feed/rss" htmlUrl="https://www.cntraveler.com" />
+      <outline type="rss" text="NYT Travel [海外]" title="NYT Travel [海外]" xmlUrl="https://rss.nytimes.com/services/xml/rss/nyt/Travel.xml" htmlUrl="https://www.nytimes.com/section/travel" />
+      <outline type="rss" text="Roads &amp; Kingdoms [海外]" title="Roads &amp; Kingdoms [海外]" xmlUrl="https://roadsandkingdoms.com/feed/" htmlUrl="https://roadsandkingdoms.com" />
+      <outline type="rss" text="Tokyo Cheapo [海外]" title="Tokyo Cheapo [海外]" xmlUrl="https://tokyocheapo.com/feed/" htmlUrl="https://tokyocheapo.com" />
+      <outline type="rss" text="Skift Travel [海外]" title="Skift Travel [海外]" xmlUrl="https://skift.com/feed/" htmlUrl="https://skift.com" />
+    </outline>
+  </body>
+</opml>

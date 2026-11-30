@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>Folio - 国内直连精选信源（24 源）</title>
+  </head>
+  <body>
+    <outline text="科技与 AI" title="科技与 AI">
+      <outline type="rss" text="少数派 sspai [直连]" title="少数派 sspai [直连]" xmlUrl="https://sspai.com/feed" htmlUrl="https://sspai.com" />
+      <outline type="rss" text="阮一峰的网络日志 [直连]" title="阮一峰的网络日志 [直连]" xmlUrl="https://www.ruanyifeng.com/blog/atom.xml" htmlUrl="https://www.ruanyifeng.com/blog/" />
+      <outline type="rss" text="量子位 [直连]" title="量子位 [直连]" xmlUrl="https://www.qbitai.com/feed" htmlUrl="https://www.qbitai.com" />
+      <outline type="rss" text="奇客 Solidot [直连]" title="奇客 Solidot [直连]" xmlUrl="https://www.solidot.org/index.rss" htmlUrl="https://www.solidot.org" />
+      <outline type="rss" text="爱范儿 ifanr [直连]" title="爱范儿 ifanr [直连]" xmlUrl="https://www.ifanr.com/feed" htmlUrl="https://www.ifanr.com" />
+    </outline>
+    <outline text="前沿科学" title="前沿科学">
+      <outline type="rss" text="科学网新闻 [直连]" title="科学网新闻 [直连]" xmlUrl="https://news.sciencenet.cn/xml/news.aspx?news=0" htmlUrl="https://news.sciencenet.cn" />
+      <outline type="rss" text="科学网论文 [直连]" title="科学网论文 [直连]" xmlUrl="https://news.sciencenet.cn/xml/paper.aspx?news=0" htmlUrl="https://news.sciencenet.cn/paper/" />
+    </outline>
+    <outline text="政治与国际" title="政治与国际">
+      <outline type="rss" text="中新网国际 [直连]" title="中新网国际 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/world.xml" htmlUrl="https://www.chinanews.com.cn/world/" />
+    </outline>
+    <outline text="经济与商业" title="经济与商业">
+      <outline type="rss" text="钛媒体 [直连]" title="钛媒体 [直连]" xmlUrl="https://www.tmtpost.com/rss" htmlUrl="https://www.tmtpost.com" />
+      <outline type="rss" text="中新网财经 [直连]" title="中新网财经 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/finance.xml" htmlUrl="https://www.chinanews.com.cn/finance/" />
+    </outline>
+    <outline text="人文与社会" title="人文与社会">
+      <outline type="rss" text="机核 GCORES [直连]" title="机核 GCORES [直连]" xmlUrl="https://www.gcores.com/rss" htmlUrl="https://www.gcores.com" />
+      <outline type="rss" text="豆瓣书评 [直连]" title="豆瓣书评 [直连]" xmlUrl="https://www.douban.com/feed/review/book" htmlUrl="https://book.douban.com/review/best/" />
+    </outline>
+    <outline text="综合媒体" title="综合媒体">
+      <outline type="rss" text="品玩 PingWest [直连]" title="品玩 PingWest [直连]" xmlUrl="https://www.pingwest.com/feed/all" htmlUrl="https://www.pingwest.com" />
+    </outline>
+    <outline text="游戏" title="游戏">
+      <outline type="rss" text="游研社 [直连]" title="游研社 [直连]" xmlUrl="https://www.yystv.cn/rss/feed" htmlUrl="https://www.yystv.cn" />
+      <outline type="rss" text="indienova 独立游戏 [直连]" title="indienova 独立游戏 [直连]" xmlUrl="https://indienova.com/feed/" htmlUrl="https://indienova.com" />
+      <outline type="rss" text="IGN 中国 [直连]" title="IGN 中国 [直连]" xmlUrl="https://www.ign.com.cn/feed.xml" htmlUrl="https://www.ign.com.cn" />
+      <outline type="rss" text="其乐 Keylol [直连]" title="其乐 Keylol [直连]" xmlUrl="https://keylol.com/forum.php?mod=rss" htmlUrl="https://keylol.com" />
+      <outline type="rss" text="巴哈姆特 GNN [直连]" title="巴哈姆特 GNN [直连]" xmlUrl="https://gnn.gamer.com.tw/rss.xml" htmlUrl="https://gnn.gamer.com.tw" />
+    </outline>
+    <outline text="影视" title="影视">
+      <outline type="rss" text="豆瓣影评 [直连]" title="豆瓣影评 [直连]" xmlUrl="https://www.douban.com/feed/review/movie" htmlUrl="https://movie.douban.com/review/best/" />
+      <outline type="rss" text="迷影 Cinephilia [直连]" title="迷影 Cinephilia [直连]" xmlUrl="https://cinephilia.net/feed" htmlUrl="https://cinephilia.net" />
+      <outline type="rss" text="中新网文娱 [直连]" title="中新网文娱 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/ent.xml" htmlUrl="https://www.chinanews.com.cn/entertainment/" />
+    </outline>
+    <outline text="旅游" title="旅游">
+      <outline type="rss" text="背包客栈 [直连]" title="背包客栈 [直连]" xmlUrl="https://www.backpackers.com.tw/forum/external.php?type=RSS2" htmlUrl="https://www.backpackers.com.tw" />
+      <outline type="rss" text="中新网文化 [直连]" title="中新网文化 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/culture.xml" htmlUrl="https://www.chinanews.com.cn/cul/" />
+      <outline type="rss" text="中新网生活 [直连]" title="中新网生活 [直连]" xmlUrl="https://www.chinanews.com.cn/rss/life.xml" htmlUrl="https://www.chinanews.com.cn/life/" />
+    </outline>
+  </body>
+</opml>

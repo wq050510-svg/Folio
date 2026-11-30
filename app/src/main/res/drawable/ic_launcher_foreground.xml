@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist folded editorial book page in warm paper cream (#FAF8F4) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FAF8F4"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M36,28 L61,28 L74,41 L74,80 L36,80 Z" />
+
+    <!-- Folded dog-ear corner crease -->
+    <path
+        android:fillColor="#FAF8F4"
+        android:fillAlpha="0.22"
+        android:strokeColor="#FAF8F4"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M61,28 L61,41 L74,41 Z" />
+
+    <!-- Minimalist editorial masthead rule inside page -->
+    <path
+        android:strokeColor="#FAF8F4"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M43,43 L54,43" />
+
+    <!-- Abstract flowing editorial pulse arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FAF8F4"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M42,61 C47,61 48.5,51 53.5,51 C58.5,51 58.5,67 63.5,67 C66.2,67 67.5,62 69,59" />
+</vector>
