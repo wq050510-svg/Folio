@@ -528,7 +528,14 @@ class ArticleDetailViewModel @Inject constructor(
             repository.observeArticleWithFeed(articleId).collect { row ->
                 if (row == null) return@collect
                 val content = row.article.fullTextContent?.takeIf { it.isNotBlank() } ?: row.article.rawContent
-                val paragraphs = repository.extractParagraphs(content)
+                val rawParas = repository.extractParagraphs(content)
+                val paragraphs = if (rawParas.firstOrNull()?.removePrefix("## ")?.trim()
+                        ?.equals(row.article.title.trim(), ignoreCase = true) == true
+                ) {
+                    rawParas.drop(1)
+                } else {
+                    rawParas
+                }
                 val cachedTranslation = row.article.translatedParagraphsJson?.let { raw ->
                     runCatching { json.decodeFromString<List<TranslatedParagraph>>(raw) }.getOrNull()
                 }

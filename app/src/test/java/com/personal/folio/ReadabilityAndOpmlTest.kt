@@ -117,5 +117,23 @@ class ReadabilityAndOpmlTest {
         assertFalse(doubanParas.joinToString(" ").contains("<img"))
         assertFalse(doubanParas.joinToString(" ").contains("<a"))
         assertTrue(extractor.isLikelyTruncatedTeaser(doubanRaw))
+
+        val qbitaiHiddenHtml = """
+            <html><head><title>黎曼猜想升级版被攻破 | 量子位</title></head>
+            <body>
+              <div class="wx_img" style="width: 0; height: 0; overflow: hidden; font-size: 0; line-height: 0px;">
+                < img id="wx_img" src="https://www.qbitai.com/wp-content/uploads/imgs/qbitai-logo-1.png" width="400" height="400">
+              </div>
+              <article>
+                <h1>黎曼猜想升级版被攻破</h1>
+                <p>AI在数学领域再次实现突破，研究团队公开了形式化验证代码与证明细节。</p>
+                <p>这项工作验证了大语言模型结合定理证明器在前沿数论问题上的潜力。</p>
+              </article>
+            </body></html>
+        """.trimIndent()
+        val extracted = extractor.extractFromHtml("https://www.qbitai.com/2026/11/513642.html", qbitaiHiddenHtml)
+        assertFalse(extracted.plainText.contains("wx_img"))
+        assertFalse(extracted.plainText.contains("< img"))
+        assertTrue(extracted.plainText.contains("AI在数学领域再次实现突破"))
     }
 }

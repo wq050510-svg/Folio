@@ -24,6 +24,14 @@ class FullTextExtractor @Inject constructor(
     private val networkClientProvider: HttpClientSource
 ) {
     private val anyHtmlTagRegex = Regex("<[a-zA-Z!/][^>]*>")
+    private val malformedHtmlTagRegex = Regex(
+        """<\s*/?\s*(?:img|div|span|p|a|br|hr|script|style|iframe|section|figure|figcaption|svg|input|meta|link|object|embed|source|picture)\b[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val hiddenInlineStyleRegex = Regex(
+        """(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?(?:\s*;|\s*$)|width\s*:\s*0(?:px)?\s*;\s*height\s*:\s*0(?:px)?)""",
+        RegexOption.IGNORE_CASE
+    )
     private val htmlEntityRegex = Regex("&(?:#\\d+|#x[0-9a-fA-F]+|[a-zA-Z]{2,8});")
     private val trailingTeaserNoiseRegex = Regex(
         """(\.{2,}|…)?\s*(查看全文|阅读全文|点击查看全文|查看原文|阅读原文|继续阅读|Read more|Continue reading|View full post|Comments)\s*$""",
@@ -73,13 +81,14 @@ class FullTextExtractor @Inject constructor(
     }
 
     fun extractFromHtml(url: String, html: String): ExtractedArticleContent {
-        val readability = Readability4J(url, html)
+        val preCleanedHtml = stripHiddenDomNodes(html)
+        val readability = Readability4J(url, preCleanedHtml)
         val parsed = readability.parse()
         val cleanedHtml = parsed.content.orEmpty()
         val parsedTitle = parsed.title?.trim()?.ifBlank { null }
 
         val readabilityParagraphs = stripDuplicateLeadingTitle(
-            extractParagraphsFromHtml(if (cleanedHtml.isNotBlank()) cleanedHtml else html),
+            extractParagraphsFromHtml(if (cleanedHtml.isNotBlank()) cleanedHtml else preCleanedHtml),
             parsedTitle
         )
         val readabilityLen = readabilityParagraphs.sumOf { it.length }
@@ -89,7 +98,7 @@ class FullTextExtractor @Inject constructor(
             readabilityParagraphs
         } else {
             val semanticCandidate = stripDuplicateLeadingTitle(
-                extractFromSemanticContainers(html),
+                extractFromSemanticContainers(preCleanedHtml),
                 parsedTitle
             )
             if (semanticCandidate.sumOf { it.length } > readabilityLen) {
@@ -158,9 +167,21 @@ class FullTextExtractor @Inject constructor(
             decoded
                 .replace("\r\n", "\n")
                 .split(Regex("\\n{2,}"))
-                .map { cleanTrailingNoise(it.trim()) }
+                .map { cleanParagraphText(it.trim()) }
                 .filter { it.isNotBlank() }
         }
+    }
+
+    private fun stripHiddenDomNodes(html: String): String {
+        val doc = Jsoup.parse(html)
+        doc.select("[hidden], [aria-hidden=true], .wx_img, .wx-img, #wx_img, .articlead").remove()
+        doc.select("[style]").forEach { el ->
+            val style = el.attr("style")
+            if (hiddenInlineStyleRegex.containsMatchIn(style)) {
+                el.remove()
+            }
+        }
+        return doc.outerHtml()
     }
 
     private fun extractFromSemanticContainers(html: String): List<String> {
@@ -193,13 +214,29 @@ class FullTextExtractor @Inject constructor(
 
     private fun stripDuplicateLeadingTitle(paragraphs: List<String>, title: String?): List<String> {
         if (title.isNullOrBlank() || paragraphs.isEmpty()) return paragraphs
+        val coreTitle = title
+            .substringBefore(" | ")
+            .substringBefore(" - ")
+            .substringBefore(" _ ")
+            .trim()
         val first = paragraphs.first().removePrefix("## ").trim()
-        return if (first.equals(title, ignoreCase = true)) paragraphs.drop(1) else paragraphs
+        return if (first.equals(title, ignoreCase = true) ||
+            (coreTitle.length >= 6 && first.equals(coreTitle, ignoreCase = true))
+        ) {
+            paragraphs.drop(1)
+        } else {
+            paragraphs
+        }
     }
 
     private fun extractParagraphsFromHtml(html: String): List<String> {
         val doc = Jsoup.parse(html)
-        doc.select("script, style, nav, footer, aside, noscript, iframe, form, button, .ad, .advertisement, .cookie-banner").remove()
+        doc.select("script, style, nav, footer, aside, noscript, iframe, form, button, .ad, .advertisement, .cookie-banner, .wx_img, .wx-img, #wx_img, [hidden]").remove()
+        doc.select("[style]").forEach { el ->
+            if (hiddenInlineStyleRegex.containsMatchIn(el.attr("style"))) {
+                el.remove()
+            }
+        }
 
         // Strip standalone "查看全文 / Read more" anchor links often appended by RSS feeds
         doc.select("a").forEach { a ->
@@ -219,7 +256,7 @@ class FullTextExtractor @Inject constructor(
                     }
                 ) continue
 
-                val text = cleanTrailingNoise(el.text().replace(Regex("\\s+"), " ").trim())
+                val text = cleanParagraphText(el.text().replace(Regex("\\s+"), " ").trim())
                 if (text.length < 2) continue
 
                 val formatted = when (el.tagName().lowercase()) {
@@ -239,15 +276,16 @@ class FullTextExtractor @Inject constructor(
             doc.select("br").append("\\n")
             val rawText = doc.body().text().replace("\\n", "\n")
             val split = rawText.split(Regex("\\n+"))
-                .map { cleanTrailingNoise(it.replace(Regex("\\s+"), " ").trim()) }
+                .map { cleanParagraphText(it.replace(Regex("\\s+"), " ").trim()) }
                 .filter { it.isNotBlank() }
             blocks.addAll(split)
         }
         return blocks
     }
 
-    private fun cleanTrailingNoise(text: String): String {
-        val cleaned = trailingTeaserNoiseRegex.replace(text, "").trim()
-        return if (cleaned.isNotEmpty()) cleaned else text
+    private fun cleanParagraphText(text: String): String {
+        val withoutMalformed = malformedHtmlTagRegex.replace(text, " ").replace(Regex("\\s+"), " ").trim()
+        if (withoutMalformed.isEmpty()) return ""
+        return trailingTeaserNoiseRegex.replace(withoutMalformed, "").trim()
     }
 }
