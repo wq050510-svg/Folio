@@ -102,4 +102,20 @@ class ReadabilityAndOpmlTest {
         assertEquals("综合媒体", byUrl["https://www.economist.com/rss"]?.categoryName)
         assertEquals("https://www.economist.com", byUrl["https://www.economist.com/rss"]?.siteUrl)
     }
+
+    @Test
+    fun extractParagraphs_stripsInlineHtmlTagsAndDetectsTeaser() {
+        val sspaiRaw = """Matrix首页推荐Matrix是少数派的写作社区，文章代表作者个人观点 ...<a href="https://sspai.com/post/119669" target="_blank">查看全文</a>"""
+        val paras = extractor.extractParagraphs(sspaiRaw)
+        assertTrue(paras.isNotEmpty())
+        assertFalse(paras.joinToString(" ").contains("<a"))
+        assertFalse(paras.joinToString(" ").contains("查看全文"))
+        assertTrue(extractor.isLikelyTruncatedTeaser(sspaiRaw))
+
+        val doubanRaw = """<img src="https://img3.doubanio.com/test.jpg"/><a href="https://www.douban.com/people/1/">作者</a>评论: <a href="https://book.douban.com/subject/1/">绿帘</a>"""
+        val doubanParas = extractor.extractParagraphs(doubanRaw)
+        assertFalse(doubanParas.joinToString(" ").contains("<img"))
+        assertFalse(doubanParas.joinToString(" ").contains("<a"))
+        assertTrue(extractor.isLikelyTruncatedTeaser(doubanRaw))
+    }
 }

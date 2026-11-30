@@ -25,13 +25,26 @@ class FeedDiscoveryService @Inject constructor(
             .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8")
             .build()
 
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}: 无法访问该地址")
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: java.io.IOException) {
+            val direct = if (clientOverride == null && client.proxy != null && client.proxy != java.net.Proxy.NO_PROXY) {
+                networkClientProvider.getDirectRssClient()
+            } else null
+            if (direct != null && direct !== client) {
+                direct.newCall(request).execute()
+            } else {
+                throw e
             }
-            val finalUrl = response.request.url.toString()
-            val contentType = response.header("Content-Type").orEmpty().lowercase()
-            val body = response.body?.string().orEmpty()
+        }
+
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code}: 无法访问该地址")
+            }
+            val finalUrl = resp.request.url.toString()
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val body = resp.body?.string().orEmpty()
 
             if (looksLikeFeedXml(contentType, body)) {
                 val quickTitle = extractQuickXmlTitle(body) ?: finalUrl

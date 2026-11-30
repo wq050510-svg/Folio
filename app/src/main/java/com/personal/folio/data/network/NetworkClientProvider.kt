@@ -23,6 +23,7 @@ import javax.inject.Singleton
 interface HttpClientSource {
     fun getRssClient(): OkHttpClient
     fun getAiClient(): OkHttpClient
+    fun getDirectRssClient(): OkHttpClient = getRssClient()
 }
 
 @Singleton
@@ -57,6 +58,9 @@ class NetworkClientProvider @Inject constructor(
     private var rssClientInstance: OkHttpClient = buildRssClient(Proxy.NO_PROXY)
 
     @Volatile
+    private var directRssClientInstance: OkHttpClient = buildRssClient(Proxy.NO_PROXY)
+
+    @Volatile
     private var aiClientInstance: OkHttpClient = buildAiClient(Proxy.NO_PROXY)
 
     init {
@@ -83,6 +87,8 @@ class NetworkClientProvider @Inject constructor(
     }
 
     override fun getRssClient(): OkHttpClient = rssClientInstance
+
+    override fun getDirectRssClient(): OkHttpClient = directRssClientInstance
 
     override fun getAiClient(): OkHttpClient = aiClientInstance
 

@@ -366,6 +366,9 @@ class FolioRepository @Inject constructor(
     fun extractParagraphs(content: String): List<String> =
         fullTextExtractor.extractParagraphs(content)
 
+    fun isLikelyTruncatedTeaser(rawContent: String): Boolean =
+        fullTextExtractor.isLikelyTruncatedTeaser(rawContent)
+
     fun syncWebViewCookies(url: String): Int =
         cookieJar.syncFromWebViewCookieManager(url)
 

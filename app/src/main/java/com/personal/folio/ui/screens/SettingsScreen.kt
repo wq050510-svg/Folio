@@ -501,7 +501,7 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("RSS 与网页抓取走代理", fontSize = 14.5.sp, color = colors.textPrimary)
-                                Text("用于拉取海外订阅源与正文抽取", fontSize = 12.sp, color = colors.textSecondary)
+                                Text("已开系统 VPN (TUN 模式) 时无需开启；本地端口未监听时将自动回退直连", fontSize = 12.sp, color = colors.textSecondary)
                             }
                             Switch(
                                 checked = prefs.proxySettings.useProxyForRss,

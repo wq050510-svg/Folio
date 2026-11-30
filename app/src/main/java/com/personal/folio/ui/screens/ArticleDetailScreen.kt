@@ -453,6 +453,17 @@ fun ArticleDetailScreen(
                     EditorialHairline()
                     Spacer(modifier = Modifier.height(18.dp))
 
+                    if (state.isExtractingFullText) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(bottom = 14.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp, color = colors.accent)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            MonospaceMetaTag(text = "EXTRACTING FULL ARTICLE · 正在抽取原文全文…", color = colors.accent)
+                        }
+                    }
+
                     if (state.isTranslating) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

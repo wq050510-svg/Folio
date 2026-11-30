@@ -68,25 +68,39 @@ class RssSyncEngine @Inject constructor(
             reqBuilder.header("If-Modified-Since", lastModified)
         }
 
-        client.newCall(reqBuilder.build()).execute().use { response ->
-            if (response.code == 304) {
+        val builtRequest = reqBuilder.build()
+        val response = try {
+            client.newCall(builtRequest).execute()
+        } catch (e: java.io.IOException) {
+            val direct = if (clientOverride == null && client.proxy != null && client.proxy != java.net.Proxy.NO_PROXY) {
+                networkClientProvider.getDirectRssClient()
+            } else null
+            if (direct != null && direct !== client) {
+                direct.newCall(builtRequest).execute()
+            } else {
+                throw e
+            }
+        }
+
+        response.use { resp ->
+            if (resp.code == 304) {
                 return@withContext FeedFetchOutcome.NotModified(
-                    etag = response.header("ETag") ?: etag,
-                    lastModified = response.header("Last-Modified") ?: lastModified
+                    etag = resp.header("ETag") ?: etag,
+                    lastModified = resp.header("Last-Modified") ?: lastModified
                 )
             }
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} ${response.message}")
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code} ${resp.message}")
             }
-            val xml = response.body?.string().orEmpty()
+            val xml = resp.body?.string().orEmpty()
             if (xml.isBlank()) {
                 throw IllegalStateException("订阅源返回内容为空")
             }
             val channel = parseFeedXml(xml, feedUrl)
             FeedFetchOutcome.Success(
                 channel = channel,
-                etag = response.header("ETag"),
-                lastModified = response.header("Last-Modified")
+                etag = resp.header("ETag"),
+                lastModified = resp.header("Last-Modified")
             )
         }
     }

@@ -7,6 +7,8 @@ import net.dankito.readability4j.Readability4J
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import java.io.ByteArrayInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,6 +23,13 @@ data class ExtractedArticleContent(
 class FullTextExtractor @Inject constructor(
     private val networkClientProvider: HttpClientSource
 ) {
+    private val anyHtmlTagRegex = Regex("<[a-zA-Z!/][^>]*>")
+    private val htmlEntityRegex = Regex("&(?:#\\d+|#x[0-9a-fA-F]+|[a-zA-Z]{2,8});")
+    private val trailingTeaserNoiseRegex = Regex(
+        """(\.{2,}|…)?\s*(查看全文|阅读全文|点击查看全文|查看原文|阅读原文|继续阅读|Read more|Continue reading|View full post|Comments)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
     suspend fun fetchAndExtract(
         articleUrl: String,
         clientOverride: OkHttpClient? = null
@@ -29,17 +38,37 @@ class FullTextExtractor @Inject constructor(
         val request = Request.Builder()
             .url(articleUrl)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .build()
 
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("全文抓取失败: HTTP ${response.code}")
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: java.io.IOException) {
+            // If configured local proxy port (e.g. 127.0.0.1:7890) is not listening, smoothly retry direct / system VPN TUN
+            val direct = if (clientOverride == null && client.proxy != null && client.proxy != java.net.Proxy.NO_PROXY) {
+                networkClientProvider.getDirectRssClient()
+            } else null
+            if (direct != null && direct !== client) {
+                direct.newCall(request).execute()
+            } else {
+                throw e
             }
-            val html = response.body?.string().orEmpty()
-            if (html.isBlank()) {
+        }
+
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("全文抓取失败: HTTP ${resp.code}")
+            }
+            val finalUrl = resp.request.url.toString()
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            if (bytes.isEmpty()) {
                 throw IllegalStateException("目标页面内容为空")
             }
-            extractFromHtml(response.request.url.toString(), html)
+            // Detect charset properly (handles UTF-8, GBK, GB18030, GB2312 HTML pages cleanly)
+            val headerCharset = resp.body?.contentType()?.charset()?.name()
+            val parsedDoc = Jsoup.parse(ByteArrayInputStream(bytes), headerCharset, finalUrl)
+            val decodedHtml = parsedDoc.outerHtml()
+            extractFromHtml(finalUrl, decodedHtml)
         }
     }
 
@@ -47,19 +76,31 @@ class FullTextExtractor @Inject constructor(
         val readability = Readability4J(url, html)
         val parsed = readability.parse()
         val cleanedHtml = parsed.content.orEmpty()
-        val rawParagraphs = extractParagraphsFromHtml(
-            if (cleanedHtml.isNotBlank()) cleanedHtml else html
-        )
         val parsedTitle = parsed.title?.trim()?.ifBlank { null }
-        val paragraphs = if (parsedTitle != null &&
-            rawParagraphs.firstOrNull()?.removePrefix("## ")?.trim()?.equals(parsedTitle, ignoreCase = true) == true
-        ) {
-            rawParagraphs.drop(1)
+
+        val readabilityParagraphs = stripDuplicateLeadingTitle(
+            extractParagraphsFromHtml(if (cleanedHtml.isNotBlank()) cleanedHtml else html),
+            parsedTitle
+        )
+        val readabilityLen = readabilityParagraphs.sumOf { it.length }
+
+        // Smart semantic fallback for SSR/Chinese sites (sspai, douban, chinanews, etc.) if Readability yields thin text
+        val bestParagraphs = if (readabilityLen >= 260) {
+            readabilityParagraphs
         } else {
-            rawParagraphs
+            val semanticCandidate = stripDuplicateLeadingTitle(
+                extractFromSemanticContainers(html),
+                parsedTitle
+            )
+            if (semanticCandidate.sumOf { it.length } > readabilityLen) {
+                semanticCandidate
+            } else {
+                readabilityParagraphs
+            }
         }
-        val finalParagraphs = if (paragraphs.isNotEmpty()) {
-            paragraphs
+
+        val finalParagraphs = if (bestParagraphs.isNotEmpty()) {
+            bestParagraphs
         } else {
             parsed.textContent.orEmpty()
                 .split(Regex("\\n{2,}"))
@@ -67,35 +108,106 @@ class FullTextExtractor @Inject constructor(
                 .filter { it.isNotBlank() }
         }
         return ExtractedArticleContent(
-            title = parsed.title?.trim()?.ifBlank { null },
+            title = parsedTitle,
             cleanHtml = cleanedHtml,
             paragraphs = finalParagraphs,
             plainText = finalParagraphs.joinToString("\n\n")
         )
     }
 
+    fun isLikelyTruncatedTeaser(rawContent: String): Boolean {
+        if (rawContent.isBlank()) return true
+        if (rawContent.contains("查看全文") ||
+            rawContent.contains("阅读全文") ||
+            rawContent.contains("Read more", ignoreCase = true) ||
+            rawContent.contains("Continue reading", ignoreCase = true)
+        ) {
+            return true
+        }
+        val paragraphs = extractParagraphs(rawContent)
+        val totalChars = paragraphs.sumOf { it.length }
+        if (totalChars < 420) return true
+        if (paragraphs.size <= 2 && totalChars < 700) return true
+        val last = paragraphs.lastOrNull().orEmpty().trimEnd()
+        if ((last.endsWith("...") || last.endsWith("…")) && totalChars < 900) return true
+        return false
+    }
+
     fun extractParagraphs(rawOrFullContent: String): List<String> {
         if (rawOrFullContent.isBlank()) return emptyList()
-        val looksHtml = rawOrFullContent.contains("<p", ignoreCase = true) ||
-            rawOrFullContent.contains("<div", ignoreCase = true) ||
-            rawOrFullContent.contains("<br", ignoreCase = true) ||
-            rawOrFullContent.contains("<h", ignoreCase = true) ||
-            rawOrFullContent.contains("<blockquote", ignoreCase = true)
+        val trimmed = rawOrFullContent.trim()
 
-        return if (looksHtml) {
-            extractParagraphsFromHtml(rawOrFullContent)
+        // Unescape double-encoded HTML fragments like "&lt;p&gt;...&lt;/p&gt;"
+        val normalized = if (!anyHtmlTagRegex.containsMatchIn(trimmed) &&
+            (trimmed.contains("&lt;", ignoreCase = true) && trimmed.contains("&gt;", ignoreCase = true))
+        ) {
+            Parser.unescapeEntities(trimmed, false)
         } else {
-            rawOrFullContent
+            trimmed
+        }
+
+        val hasHtml = anyHtmlTagRegex.containsMatchIn(normalized)
+        return if (hasHtml) {
+            extractParagraphsFromHtml(normalized)
+        } else {
+            val decoded = if (htmlEntityRegex.containsMatchIn(normalized)) {
+                Parser.unescapeEntities(normalized, false)
+            } else {
+                normalized
+            }
+            decoded
                 .replace("\r\n", "\n")
                 .split(Regex("\\n{2,}"))
-                .map { it.trim() }
+                .map { cleanTrailingNoise(it.trim()) }
                 .filter { it.isNotBlank() }
         }
+    }
+
+    private fun extractFromSemanticContainers(html: String): List<String> {
+        val doc = Jsoup.parse(html)
+        doc.select("script, style, nav, header, footer, aside, noscript, iframe, form, button, .ad, .advertisement, .cookie-banner, .comment, .comments, .related").remove()
+        val selectors = listOf(
+            ".wangEditor-txt",
+            ".article-body",
+            ".article-content",
+            ".review-content",
+            ".left_zw",
+            ".post-content",
+            ".entry-content",
+            "article",
+            "main"
+        )
+        var best: List<String> = emptyList()
+        var bestScore = 0
+        for (sel in selectors) {
+            val el = doc.selectFirst(sel) ?: continue
+            val paras = extractParagraphsFromHtml(el.html())
+            val score = paras.sumOf { it.length }
+            if (score > bestScore) {
+                bestScore = score
+                best = paras
+            }
+        }
+        return best
+    }
+
+    private fun stripDuplicateLeadingTitle(paragraphs: List<String>, title: String?): List<String> {
+        if (title.isNullOrBlank() || paragraphs.isEmpty()) return paragraphs
+        val first = paragraphs.first().removePrefix("## ").trim()
+        return if (first.equals(title, ignoreCase = true)) paragraphs.drop(1) else paragraphs
     }
 
     private fun extractParagraphsFromHtml(html: String): List<String> {
         val doc = Jsoup.parse(html)
         doc.select("script, style, nav, footer, aside, noscript, iframe, form, button, .ad, .advertisement, .cookie-banner").remove()
+
+        // Strip standalone "查看全文 / Read more" anchor links often appended by RSS feeds
+        doc.select("a").forEach { a ->
+            val t = a.text().trim()
+            if (t in setOf("查看全文", "阅读全文", "查看原文", "阅读原文", "继续阅读", "Read more", "Continue reading", "Comments")) {
+                a.remove()
+            }
+        }
 
         val blocks = mutableListOf<String>()
         val elements = doc.body().select("h1, h2, h3, h4, p, blockquote, li, pre")
@@ -107,7 +219,7 @@ class FullTextExtractor @Inject constructor(
                     }
                 ) continue
 
-                val text = el.text().replace(Regex("\\s+"), " ").trim()
+                val text = cleanTrailingNoise(el.text().replace(Regex("\\s+"), " ").trim())
                 if (text.length < 2) continue
 
                 val formatted = when (el.tagName().lowercase()) {
@@ -123,11 +235,19 @@ class FullTextExtractor @Inject constructor(
         }
 
         if (blocks.isEmpty()) {
-            val fallbackText = doc.body().text().trim()
-            if (fallbackText.isNotBlank()) {
-                blocks.add(fallbackText)
-            }
+            // Preserve <br> line breaks if body had inline text without <p> tags
+            doc.select("br").append("\\n")
+            val rawText = doc.body().text().replace("\\n", "\n")
+            val split = rawText.split(Regex("\\n+"))
+                .map { cleanTrailingNoise(it.replace(Regex("\\s+"), " ").trim()) }
+                .filter { it.isNotBlank() }
+            blocks.addAll(split)
         }
         return blocks
+    }
+
+    private fun cleanTrailingNoise(text: String): String {
+        val cleaned = trailingTeaserNoiseRegex.replace(text, "").trim()
+        return if (cleaned.isNotEmpty()) cleaned else text
     }
 }

@@ -545,10 +545,15 @@ class ArticleDetailViewModel @Inject constructor(
                     )
                 }
 
-                // Auto-fetch full text only if feed enabled it (pure HTTP + Readability, zero AI)
-                if (!didAutoExtract && row.feedAutoFetchFullText && row.article.fullTextContent.isNullOrBlank()) {
-                    didAutoExtract = true
-                    extractFullText()
+                // Auto-fetch full text when feed enables it OR when RSS only provided a truncated teaser
+                // (Pure HTTP + Readability4J extraction, strictly 0 AI calls!)
+                if (!didAutoExtract && row.article.fullTextContent.isNullOrBlank()) {
+                    val shouldAuto = row.feedAutoFetchFullText ||
+                        repository.isLikelyTruncatedTeaser(row.article.rawContent)
+                    if (shouldAuto) {
+                        didAutoExtract = true
+                        extractFullText(silentOnError = true)
+                    }
                 }
             }
         }
@@ -643,7 +648,7 @@ class ArticleDetailViewModel @Inject constructor(
         }
     }
 
-    fun extractFullText() {
+    fun extractFullText(silentOnError: Boolean = false) {
         if (_uiState.value.isExtractingFullText || loadedArticleId <= 0L) return
         viewModelScope.launch {
             _uiState.update { it.copy(isExtractingFullText = true) }
@@ -653,14 +658,14 @@ class ArticleDetailViewModel @Inject constructor(
                     it.copy(
                         isExtractingFullText = false,
                         isWebViewMode = false,
-                        feedbackMessage = "正文全文已提取并缓存"
+                        feedbackMessage = if (silentOnError) null else "正文全文已提取并缓存"
                     )
                 }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isExtractingFullText = false,
-                        feedbackMessage = e.message ?: "全文抽取失败，可切换网页模式查看"
+                        feedbackMessage = if (silentOnError) null else (e.message ?: "全文抽取失败，可切换网页模式查看")
                     )
                 }
             }
