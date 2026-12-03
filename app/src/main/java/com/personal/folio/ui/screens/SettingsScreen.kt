@@ -169,13 +169,82 @@ fun SettingsScreen(
             item {
                 SettingsSectionHeader(title = "纸媒护眼主题与排版", tag = "APPEARANCE")
                 Spacer(modifier = Modifier.height(10.dp))
+
+                // Follow System Dark Mode Switch
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.75.dp, colors.divider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("跟随系统自动切换夜间模式", fontSize = 14.5.sp, color = colors.textPrimary)
+                                Text(
+                                    text = if (prefs.followSystemDarkMode) {
+                                        "浅色使用「日光纸感」· 深色自动切换至「${prefs.darkThemeChoice.displayName}」"
+                                    } else {
+                                        "开启后随系统深浅色自动切换，关闭则手动固定下方主题"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = prefs.followSystemDarkMode,
+                                onCheckedChange = { viewModel.setFollowSystemDarkMode(it) },
+                                modifier = Modifier.testTag("switch_follow_system_theme")
+                            )
+                        }
+
+                        if (prefs.followSystemDarkMode) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            EditorialHairline()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("深色首选：", fontSize = 12.5.sp, color = colors.textSecondary)
+                                listOf(ThemeMode.CHARCOAL_DUSK, ThemeMode.BEDTIME_OLED).forEach { darkOpt ->
+                                    val isChosen = prefs.darkThemeChoice == darkOpt
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("dark_choice_${darkOpt.name}")
+                                            .clickable { viewModel.setDarkThemeChoice(darkOpt) },
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (isChosen) colors.accent else colors.background,
+                                        border = BorderStroke(0.75.dp, if (isChosen) colors.accent else colors.divider)
+                                    ) {
+                                        Text(
+                                            text = darkOpt.displayName,
+                                            modifier = Modifier.padding(vertical = 6.dp),
+                                            fontSize = 12.sp,
+                                            color = if (isChosen) colors.background else colors.textSecondary,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         val preview = folioColorsFor(mode)
-                        val selected = prefs.themeMode == mode
+                        val selected = !prefs.followSystemDarkMode && prefs.themeMode == mode
                         Surface(
                             modifier = Modifier
                                 .weight(1f)

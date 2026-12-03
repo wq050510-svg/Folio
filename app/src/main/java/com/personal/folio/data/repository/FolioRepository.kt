@@ -56,6 +56,8 @@ data class FolioBackupPayload(
     val schemaVersion: Int = 1,
     val exportedAt: Long = System.currentTimeMillis(),
     val themeMode: String = ThemeMode.DAYLIGHT_PAPER.name,
+    val followSystemDarkMode: Boolean = false,
+    val darkThemeChoice: String = ThemeMode.CHARCOAL_DUSK.name,
     val fontSizeSp: Float = 16.5f,
     val proxySettings: ProxySettings = ProxySettings(),
     val classifyPrompt: String = PromptDefaults.CLASSIFY_FEED,
@@ -393,6 +395,12 @@ class FolioRepository @Inject constructor(
     suspend fun generateDailyBriefing(timeRange: BriefingTimeRange): DailyBriefingEntity =
         aiOrchestrator.generateDailyBriefing(timeRange)
 
+    suspend fun purgeExpiredBriefings(
+        todayDateString: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+    ): Int = dailyBriefingDao.deleteBeforeDate(todayDateString)
+
+    suspend fun clearAllBriefings() = dailyBriefingDao.deleteAll()
+
     // --- AI Provider Config ---
     suspend fun saveAiProvider(provider: AiProviderEntity): Long {
         if (provider.isDefault) {
@@ -423,6 +431,8 @@ class FolioRepository @Inject constructor(
 
     // --- Preferences & Proxy ---
     suspend fun setThemeMode(mode: ThemeMode) = preferencesRepository.setThemeMode(mode)
+    suspend fun setFollowSystemDarkMode(enabled: Boolean) = preferencesRepository.setFollowSystemDarkMode(enabled)
+    suspend fun setDarkThemeChoice(mode: ThemeMode) = preferencesRepository.setDarkThemeChoice(mode)
     suspend fun setFontSizeSp(sizeSp: Float) = preferencesRepository.setFontSizeSp(sizeSp)
 
     suspend fun updateProxySettings(settings: ProxySettings) {
@@ -446,6 +456,8 @@ class FolioRepository @Inject constructor(
             schemaVersion = 1,
             exportedAt = System.currentTimeMillis(),
             themeMode = prefs.themeMode.name,
+            followSystemDarkMode = prefs.followSystemDarkMode,
+            darkThemeChoice = prefs.darkThemeChoice.name,
             fontSizeSp = prefs.fontSizeSp,
             proxySettings = prefs.proxySettings,
             classifyPrompt = prefs.prompts.classifyPrompt,
@@ -481,6 +493,10 @@ class FolioRepository @Inject constructor(
         }
         val restoredPrefs = UserPreferences(
             themeMode = ThemeMode.entries.firstOrNull { it.name == payload.themeMode } ?: ThemeMode.DAYLIGHT_PAPER,
+            followSystemDarkMode = payload.followSystemDarkMode,
+            darkThemeChoice = ThemeMode.entries.firstOrNull {
+                it.name == payload.darkThemeChoice && it != ThemeMode.DAYLIGHT_PAPER
+            } ?: ThemeMode.CHARCOAL_DUSK,
             fontSizeSp = payload.fontSizeSp,
             proxySettings = payload.proxySettings,
             prompts = PromptConfig(

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.personal.folio.domain.model.BriefingSection
 import com.personal.folio.domain.model.BriefingTimeRange
@@ -74,6 +76,12 @@ fun BriefingScreen(
     val bodyFontSize = FolioTheme.bodyFontSizeSp
     val snackbarHostState = remember { SnackbarHostState() }
     var showHistorySheet by remember { mutableStateOf(false) }
+
+    // Daily rollover reset: automatically clears previous days' briefings when entering/resuming on a new date
+    LifecycleResumeEffect(Unit) {
+        viewModel.checkDailyBriefingReset()
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(state.statusMessage, state.errorMessage) {
         val msg = state.errorMessage ?: state.statusMessage
@@ -132,6 +140,20 @@ fun BriefingScreen(
                                     Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                     contentDescription = "下一期简报",
                                     tint = if (hasNewer) colors.textPrimary else colors.textMuted.copy(alpha = 0.35f)
+                                )
+                            }
+                        }
+                        if (state.briefings.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.clearAllBriefings() },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("btn_clear_briefings")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "清空简报",
+                                    tint = colors.textSecondary
                                 )
                             }
                         }
@@ -273,7 +295,7 @@ fun BriefingScreen(
                     EditorialHairline()
                     Spacer(modifier = Modifier.height(12.dp))
                     MonospaceMetaTag(
-                        text = "AI EDITION · MODEL: ${state.selectedBriefing?.modelUsed.orEmpty()} · ARCHIVED LOCALLY",
+                        text = "AI EDITION · MODEL: ${state.selectedBriefing?.modelUsed.orEmpty()} · 每日零点自动清空",
                         color = colors.textMuted
                     )
                     Spacer(modifier = Modifier.height(28.dp))

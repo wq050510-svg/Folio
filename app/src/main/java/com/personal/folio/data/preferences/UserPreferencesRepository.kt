@@ -30,6 +30,8 @@ class UserPreferencesRepository @Inject constructor(
 ) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val FOLLOW_SYSTEM_DARK_MODE = booleanPreferencesKey("follow_system_dark_mode")
+        val DARK_THEME_CHOICE = stringPreferencesKey("dark_theme_choice")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val PROXY_PROTOCOL = stringPreferencesKey("proxy_protocol")
         val PROXY_HOST = stringPreferencesKey("proxy_host")
@@ -53,6 +55,10 @@ class UserPreferencesRepository @Inject constructor(
             themeMode = prefs[Keys.THEME_MODE]?.let { name ->
                 ThemeMode.entries.firstOrNull { it.name == name }
             } ?: ThemeMode.DAYLIGHT_PAPER,
+            followSystemDarkMode = prefs[Keys.FOLLOW_SYSTEM_DARK_MODE] ?: false,
+            darkThemeChoice = prefs[Keys.DARK_THEME_CHOICE]?.let { name ->
+                ThemeMode.entries.firstOrNull { it.name == name && it != ThemeMode.DAYLIGHT_PAPER }
+            } ?: ThemeMode.CHARCOAL_DUSK,
             fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 16.5f).coerceIn(13.5f, 22.0f),
             proxySettings = ProxySettings(
                 protocol = prefs[Keys.PROXY_PROTOCOL]?.let { name ->
@@ -80,7 +86,19 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun getPreferences(): UserPreferences = preferencesFlow.first()
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.folioDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        context.folioDataStore.edit {
+            it[Keys.THEME_MODE] = mode.name
+            it[Keys.FOLLOW_SYSTEM_DARK_MODE] = false
+        }
+    }
+
+    suspend fun setFollowSystemDarkMode(enabled: Boolean) {
+        context.folioDataStore.edit { it[Keys.FOLLOW_SYSTEM_DARK_MODE] = enabled }
+    }
+
+    suspend fun setDarkThemeChoice(mode: ThemeMode) {
+        val safeDark = if (mode == ThemeMode.DAYLIGHT_PAPER) ThemeMode.CHARCOAL_DUSK else mode
+        context.folioDataStore.edit { it[Keys.DARK_THEME_CHOICE] = safeDark.name }
     }
 
     suspend fun setFontSizeSp(sizeSp: Float) {
@@ -135,6 +153,8 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun restoreFromBackup(prefs: UserPreferences) {
         context.folioDataStore.edit { store ->
             store[Keys.THEME_MODE] = prefs.themeMode.name
+            store[Keys.FOLLOW_SYSTEM_DARK_MODE] = prefs.followSystemDarkMode
+            store[Keys.DARK_THEME_CHOICE] = prefs.darkThemeChoice.name
             store[Keys.FONT_SIZE_SP] = prefs.fontSizeSp
             store[Keys.PROXY_PROTOCOL] = prefs.proxySettings.protocol.name
             store[Keys.PROXY_HOST] = prefs.proxySettings.host

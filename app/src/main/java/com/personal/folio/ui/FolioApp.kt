@@ -1,5 +1,6 @@
 package com.personal.folio.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -58,9 +59,11 @@ fun FolioApp(
     appViewModel: AppViewModel = hiltViewModel()
 ) {
     val prefs by appViewModel.preferences.collectAsStateWithLifecycle()
+    val systemInDark = isSystemInDarkTheme()
+    val effectiveThemeMode = prefs.resolveEffectiveThemeMode(systemInDark)
 
     FolioEditorialTheme(
-        themeMode = prefs.themeMode,
+        themeMode = effectiveThemeMode,
         fontSizeSp = prefs.fontSizeSp
     ) {
         val navController = rememberNavController()

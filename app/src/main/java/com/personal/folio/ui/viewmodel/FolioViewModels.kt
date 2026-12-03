@@ -73,6 +73,7 @@ class BriefingViewModel @Inject constructor(
     val uiState: StateFlow<BriefingUiState> = _uiState.asStateFlow()
 
     init {
+        checkDailyBriefingReset()
         viewModelScope.launch {
             combine(
                 repository.briefingsFlow,
@@ -98,6 +99,25 @@ class BriefingViewModel @Inject constructor(
                     parseBriefingAsync(current)
                 }
             }
+        }
+    }
+
+    fun checkDailyBriefingReset() {
+        viewModelScope.launch {
+            val purged = repository.purgeExpiredBriefings()
+            if (purged > 0) {
+                _selectedId.value = null
+                _parsedMap.value = null
+            }
+        }
+    }
+
+    fun clearAllBriefings() {
+        viewModelScope.launch {
+            repository.clearAllBriefings()
+            _selectedId.value = null
+            _parsedMap.value = null
+            _statusMessage.value = "已清空简报"
         }
     }
 
@@ -761,6 +781,14 @@ class SettingsViewModel @Inject constructor(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
+    fun setFollowSystemDarkMode(enabled: Boolean) {
+        viewModelScope.launch { repository.setFollowSystemDarkMode(enabled) }
+    }
+
+    fun setDarkThemeChoice(mode: ThemeMode) {
+        viewModelScope.launch { repository.setDarkThemeChoice(mode) }
     }
 
     fun setFontSizeSp(sizeSp: Float) {

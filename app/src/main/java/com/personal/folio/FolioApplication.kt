@@ -47,6 +47,7 @@ class FolioApplication : Application(), Configuration.Provider {
         super.onCreate()
         appScope.launch {
             repository.ensureSeeded()
+            repository.purgeExpiredBriefings()
         }
     }
 }

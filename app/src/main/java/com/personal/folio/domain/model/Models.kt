@@ -67,6 +67,8 @@ data class PromptConfig(
 
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.DAYLIGHT_PAPER,
+    val followSystemDarkMode: Boolean = false,
+    val darkThemeChoice: ThemeMode = ThemeMode.CHARCOAL_DUSK,
     val fontSizeSp: Float = 16.5f,
     val proxySettings: ProxySettings = ProxySettings(),
     val prompts: PromptConfig = PromptConfig(),
@@ -75,7 +77,16 @@ data class UserPreferences(
     val dailyBriefingScheduleEnabled: Boolean = false,
     val dailyBriefingHour: Int = 7,
     val dailyBriefingMinute: Int = 30
-)
+) {
+    fun resolveEffectiveThemeMode(isSystemDark: Boolean): ThemeMode {
+        if (!followSystemDarkMode) return themeMode
+        return if (isSystemDark) {
+            if (darkThemeChoice == ThemeMode.DAYLIGHT_PAPER) ThemeMode.CHARCOAL_DUSK else darkThemeChoice
+        } else {
+            ThemeMode.DAYLIGHT_PAPER
+        }
+    }
+}
 
 object PromptDefaults {
     val SYSTEM_CATEGORIES = listOf(

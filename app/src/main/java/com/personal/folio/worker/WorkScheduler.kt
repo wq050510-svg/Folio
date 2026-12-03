@@ -40,6 +40,7 @@ class DailyBriefingWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
         return runCatching {
+            repository.purgeExpiredBriefings()
             repository.syncAllFeeds()
             repository.generateDailyBriefing(BriefingTimeRange.LAST_24H)
             Result.success()

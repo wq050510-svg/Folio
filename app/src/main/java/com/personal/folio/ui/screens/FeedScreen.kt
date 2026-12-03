@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,7 +50,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -81,8 +84,15 @@ fun FeedScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = FolioTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var showQuickAddDialog by remember { mutableStateOf(false) }
     var quickFeedUrl by remember { mutableStateOf("") }
+
+    // Automatically reset feed list to top whenever switching category/filter or toggling unreadOnly
+    LaunchedEffect(state.filter, state.unreadOnly) {
+        listState.scrollToItem(0)
+    }
 
     LaunchedEffect(state.feedbackMessage) {
         val msg = state.feedbackMessage
@@ -237,19 +247,27 @@ fun FeedScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
+                    val selected = state.filter is FeedFilter.All
                     CategoryFilterChip(
                         label = "全部",
-                        selected = state.filter is FeedFilter.All,
+                        selected = selected,
                         testTag = "filter_ALL",
-                        onClick = { viewModel.setFilter(FeedFilter.All) }
+                        onClick = {
+                            if (selected) scope.launch { listState.animateScrollToItem(0) }
+                            else viewModel.setFilter(FeedFilter.All)
+                        }
                     )
                 }
                 item {
+                    val selected = state.filter is FeedFilter.Starred
                     CategoryFilterChip(
                         label = "星标",
-                        selected = state.filter is FeedFilter.Starred,
+                        selected = selected,
                         testTag = "filter_STARRED",
-                        onClick = { viewModel.setFilter(FeedFilter.Starred) }
+                        onClick = {
+                            if (selected) scope.launch { listState.animateScrollToItem(0) }
+                            else viewModel.setFilter(FeedFilter.Starred)
+                        }
                     )
                 }
                 items(state.categories, key = { it.id }) { cat ->
@@ -258,7 +276,10 @@ fun FeedScreen(
                         label = cat.name,
                         selected = selected,
                         testTag = "filter_cat_${cat.name}",
-                        onClick = { viewModel.setFilter(FeedFilter.Category(cat.id, cat.name)) }
+                        onClick = {
+                            if (selected) scope.launch { listState.animateScrollToItem(0) }
+                            else viewModel.setFilter(FeedFilter.Category(cat.id, cat.name))
+                        }
                     )
                 }
             }
@@ -298,6 +319,7 @@ fun FeedScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("feed_article_list"),

@@ -276,6 +276,9 @@ interface DailyBriefingDao {
     @Query("DELETE FROM daily_briefings WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM daily_briefings WHERE dateString < :todayDateString")
+    suspend fun deleteBeforeDate(todayDateString: String): Int
+
     @Query("DELETE FROM daily_briefings")
     suspend fun deleteAll()
 }
