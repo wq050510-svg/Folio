@@ -1,0 +1,34 @@
+name: Bug 反馈 (Bug Report)
+description: 反馈应用崩溃、RSS 解析异常、代理路由或 AI 交互问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰简洁地描述你遇到的问题。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开页面 '...'
+        2. 点击 '...'
+        3. 出现异常 '...'
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本 & 设备环境
+      placeholder: 例如：Folio v1.1.0 / Android 15 / OnePlus
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（日志 / 订阅源 URL / 截图）
+      description: 如有报错日志、问题订阅源链接或截图请附在此处（请勿粘贴你的 API Key）。

@@ -29,13 +29,17 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Keystore files
+# Keystore & signing files
 *.jks
 *.keystore
+*.p12
+keystore.properties
 
 # Logs & temporary files
 *.log
 *.tmp
 _db_work/
+.vscode/
+.kotlin/
 .DS_Store
 Thumbs.db

@@ -1,0 +1,17 @@
+name: 功能建议 (Feature Request)
+description: 为 Folio（墨刊）提出新特性、排版优化或 OPML 信源推荐
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 功能描述与使用场景
+      description: 描述你希望新增或改进的功能，以及它想解决的阅读痛点。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 预期交互或参考方案
+      description: 可选：描述理想中的 UI 交互方式或参考案例。
