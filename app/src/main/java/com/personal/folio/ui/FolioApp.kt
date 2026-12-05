@@ -1,5 +1,11 @@
 package com.personal.folio.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +23,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -42,6 +52,7 @@ import com.personal.folio.ui.screens.SourcesScreen
 import com.personal.folio.ui.theme.FolioEditorialTheme
 import com.personal.folio.ui.theme.FolioTheme
 import com.personal.folio.ui.viewmodel.AppViewModel
+import com.personal.folio.ui.viewmodel.FeedFilter
 
 enum class FolioTab(
     val route: String,
@@ -71,8 +82,16 @@ fun FolioApp(
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
         val isTopLevelTab = FolioTab.entries.any { it.route == currentRoute }
+        var feedTabReselectTick by remember { mutableIntStateOf(0) }
+        var pendingFeedFilter by remember { mutableStateOf<FeedFilter?>(null) }
 
         fun navigateTab(tab: FolioTab) {
+            if (currentRoute == tab.route) {
+                if (tab == FolioTab.FEED) {
+                    feedTabReselectTick += 1
+                }
+                return
+            }
             navController.navigate(tab.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -131,7 +150,11 @@ fun FolioApp(
                 startDestination = FolioTab.BRIEFING.route,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(innerPadding),
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None }
             ) {
                 composable(FolioTab.BRIEFING.route) {
                     BriefingScreen(
@@ -141,18 +164,40 @@ fun FolioApp(
                 composable(FolioTab.FEED.route) {
                     FeedScreen(
                         onOpenArticle = { id -> navController.navigate("article/$id") },
-                        onNavigateToSources = { navigateTab(FolioTab.SOURCES) }
+                        onNavigateToSources = { navigateTab(FolioTab.SOURCES) },
+                        tabReselectTick = feedTabReselectTick,
+                        pendingFilter = pendingFeedFilter,
+                        onPendingFilterConsumed = { pendingFeedFilter = null }
                     )
                 }
                 composable(FolioTab.SOURCES.route) {
-                    SourcesScreen()
+                    SourcesScreen(
+                        onOpenFeedArticles = { feedId, feedTitle ->
+                            pendingFeedFilter = FeedFilter.Source(feedId, feedTitle)
+                            navigateTab(FolioTab.FEED)
+                        }
+                    )
                 }
                 composable(FolioTab.SETTINGS.route) {
                     SettingsScreen()
                 }
                 composable(
                     route = "article/{articleId}",
-                    arguments = listOf(navArgument("articleId") { type = NavType.LongType })
+                    arguments = listOf(navArgument("articleId") { type = NavType.LongType }),
+                    enterTransition = {
+                        slideInHorizontally(
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            initialOffsetX = { it }
+                        )
+                    },
+                    exitTransition = { ExitTransition.None },
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = {
+                        slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            targetOffsetX = { it }
+                        )
+                    }
                 ) { entry ->
                     val articleId = entry.arguments?.getLong("articleId") ?: return@composable
                     ArticleDetailScreen(

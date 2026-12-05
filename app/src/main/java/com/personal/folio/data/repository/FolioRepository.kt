@@ -3,10 +3,12 @@ package com.personal.folio.data.repository
 import androidx.room.withTransaction
 import com.personal.folio.data.ai.AiOrchestrator
 import com.personal.folio.data.ai.OpenAiClient
+import com.personal.folio.data.ai.TitleTranslationItem
 import com.personal.folio.data.ai.TranslationStreamState
 import com.personal.folio.data.local.FolioDatabase
 import com.personal.folio.data.local.FolioSeedData
 import com.personal.folio.data.local.dao.ArticleWithFeedRow
+import com.personal.folio.data.local.dao.FeedArticleRow
 import com.personal.folio.data.local.dao.FeedWithUnreadCountRow
 import com.personal.folio.data.local.entity.AiProviderEntity
 import com.personal.folio.data.local.entity.ArticleEntity
@@ -97,6 +99,7 @@ class FolioRepository @Inject constructor(
     val categoriesFlow: Flow<List<CategoryEntity>> = categoryDao.observeAll()
     val feedsWithUnreadFlow: Flow<List<FeedWithUnreadCountRow>> = feedDao.observeFeedsWithUnreadCount()
     val articlesWithFeedFlow: Flow<List<ArticleWithFeedRow>> = articleDao.observeAllWithFeed()
+    val feedArticlesFlow: Flow<List<FeedArticleRow>> = articleDao.observeFeedArticles()
     val briefingsFlow: Flow<List<DailyBriefingEntity>> = dailyBriefingDao.observeAll()
     val aiProvidersFlow: Flow<List<AiProviderEntity>> = aiProviderDao.observeAll()
     val tokenUsageSummaryFlow: Flow<TokenUsageSummary> = tokenUsageDao.observeAll().map { list ->
@@ -353,6 +356,37 @@ class FolioRepository @Inject constructor(
         else articleDao.markCategoryRead(categoryId)
     }
 
+    suspend fun markAllReadReturningIds(
+        categoryId: Long? = null,
+        feedId: Long? = null,
+        starredOnly: Boolean = false
+    ): List<Long> = database.withTransaction {
+        val unreadIds = when {
+            feedId != null -> articleDao.getFeedUnreadIds(feedId)
+            categoryId != null -> articleDao.getCategoryUnreadIds(categoryId)
+            starredOnly -> articleDao.getStarredUnreadIds()
+            else -> articleDao.getAllUnreadIds()
+        }
+        if (unreadIds.isNotEmpty()) {
+            when {
+                feedId != null -> articleDao.markFeedRead(feedId)
+                categoryId != null -> articleDao.markCategoryRead(categoryId)
+                starredOnly -> articleDao.markStarredRead()
+                else -> articleDao.markAllRead()
+            }
+        }
+        unreadIds
+    }
+
+    suspend fun restoreArticlesUnread(articleIds: List<Long>) {
+        if (articleIds.isEmpty()) return
+        database.withTransaction {
+            articleIds.chunked(500).forEach { chunk ->
+                articleDao.setReadForIds(chunk, false)
+            }
+        }
+    }
+
     suspend fun extractAndCacheFullText(articleId: Long): String {
         val article = articleDao.getById(articleId)
             ?: throw IllegalStateException("文章不存在")
@@ -379,6 +413,11 @@ class FolioRepository @Inject constructor(
 
     suspend fun translateTitlesBatch(articles: List<ArticleEntity>): Int =
         aiOrchestrator.translateTitlesBatch(articles)
+
+    suspend fun translateFeedTitlesBatch(articles: List<FeedArticleRow>): Int =
+        aiOrchestrator.translateTitleItems(
+            articles.map { TitleTranslationItem(it.id, it.title, it.translatedTitle) }
+        )
 
     fun translateArticleStreaming(
         articleId: Long,

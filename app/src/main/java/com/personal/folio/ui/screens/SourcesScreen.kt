@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesScreen(
+    onOpenFeedArticles: (Long, String) -> Unit = { _, _ -> },
     viewModel: SourcesViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -354,6 +355,7 @@ fun SourcesScreen(
                                             Text(
                                                 text = "同步提示：${row.feed.lastError}",
                                                 fontSize = 11.5.sp,
+                                                lineHeight = 16.sp,
                                                 color = colors.editorialAccent,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
@@ -430,7 +432,19 @@ fun SourcesScreen(
                     color = colors.textPrimary
                 )
                 MonospaceMetaTag(text = row.feed.feedUrl, color = colors.textMuted)
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        selectedFeedRow = null
+                        onOpenFeedArticles(row.feed.id, row.feed.title)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(4.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
+                ) {
+                    Text("查看该信源文章", color = colors.background)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 EditorialHairline()
 
                 Row(
@@ -440,11 +454,17 @@ fun SourcesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("打开时自动抽全文", fontSize = 15.sp, color = colors.textPrimary)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text("打开时自动抽全文", fontSize = 15.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             "仅执行网页正文清洗（Readability），不触发 AI 翻译",
                             fontSize = 12.sp,
+                            lineHeight = 17.sp,
                             color = colors.textSecondary
                         )
                     }

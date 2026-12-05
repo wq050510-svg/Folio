@@ -166,4 +166,24 @@ class RssDiscoveryAndParsingTest {
         assertEquals("Global Review Atom", discovered[1].title)
         assertTrue(discovered[1].feedUrl.endsWith("/feeds/atom.xml"))
     }
+
+    @Test
+    fun parseDateToMillis_supportsLocalDateAndDateTimeWithoutTimezone() {
+        val dtMillis = rssSyncEngine.parseDateToMillis("2025-06-15 14:30:00")
+        val dateOnlyMillis = rssSyncEngine.parseDateToMillis("2025-06-15")
+        val slashMillis = rssSyncEngine.parseDateToMillis("2025/06/15 14:30")
+
+        val expectedDate = java.time.LocalDate.of(2025, 6, 15)
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val expectedDateTime = java.time.LocalDateTime.of(2025, 6, 15, 14, 30, 0)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals(expectedDate, dateOnlyMillis)
+        assertEquals(expectedDateTime, dtMillis)
+        assertEquals(expectedDateTime, slashMillis)
+    }
 }

@@ -24,6 +24,20 @@ data class ArticleWithFeedRow(
     val categoryName: String?
 )
 
+data class FeedArticleRow(
+    val id: Long,
+    val feedId: Long,
+    val title: String,
+    val translatedTitle: String?,
+    val url: String,
+    val publishedAt: Long,
+    val isRead: Boolean,
+    val isStarred: Boolean,
+    val feedTitle: String,
+    val categoryId: Long?,
+    val categoryName: String?
+)
+
 data class FeedWithUnreadCountRow(
     @Embedded val feed: FeedEntity,
     val unreadCount: Int,
@@ -132,6 +146,25 @@ interface ArticleDao {
     fun observeAllWithFeed(): Flow<List<ArticleWithFeedRow>>
 
     @Query("""
+        SELECT a.id AS id,
+            a.feedId AS feedId,
+            a.title AS title,
+            a.translatedTitle AS translatedTitle,
+            a.url AS url,
+            a.publishedAt AS publishedAt,
+            a.isRead AS isRead,
+            a.isStarred AS isStarred,
+            f.title AS feedTitle,
+            f.categoryId AS categoryId,
+            c.name AS categoryName
+        FROM articles a
+        INNER JOIN feeds f ON a.feedId = f.id
+        LEFT JOIN categories c ON f.categoryId = c.id
+        ORDER BY a.publishedAt DESC, a.createdAt DESC
+    """)
+    fun observeFeedArticles(): Flow<List<FeedArticleRow>>
+
+    @Query("""
         SELECT a.*,
             f.title AS feedTitle,
             f.siteUrl AS feedSiteUrl,
@@ -228,6 +261,21 @@ interface ArticleDao {
     @Query("UPDATE articles SET isStarred = :isStarred WHERE id = :articleId")
     suspend fun setStarred(articleId: Long, isStarred: Boolean)
 
+    @Query("SELECT id FROM articles WHERE isRead = 0")
+    suspend fun getAllUnreadIds(): List<Long>
+
+    @Query("SELECT id FROM articles WHERE feedId IN (SELECT id FROM feeds WHERE categoryId = :categoryId) AND isRead = 0")
+    suspend fun getCategoryUnreadIds(categoryId: Long): List<Long>
+
+    @Query("SELECT id FROM articles WHERE feedId = :feedId AND isRead = 0")
+    suspend fun getFeedUnreadIds(feedId: Long): List<Long>
+
+    @Query("SELECT id FROM articles WHERE isStarred = 1 AND isRead = 0")
+    suspend fun getStarredUnreadIds(): List<Long>
+
+    @Query("UPDATE articles SET isRead = :isRead WHERE id IN (:articleIds)")
+    suspend fun setReadForIds(articleIds: List<Long>, isRead: Boolean)
+
     @Query("UPDATE articles SET isRead = 1 WHERE isRead = 0")
     suspend fun markAllRead()
 
@@ -236,6 +284,9 @@ interface ArticleDao {
 
     @Query("UPDATE articles SET isRead = 1 WHERE feedId = :feedId AND isRead = 0")
     suspend fun markFeedRead(feedId: Long)
+
+    @Query("UPDATE articles SET isRead = 1 WHERE isStarred = 1 AND isRead = 0")
+    suspend fun markStarredRead()
 
     @Query("UPDATE articles SET translatedTitle = :translatedTitle WHERE id = :articleId")
     suspend fun updateTranslatedTitle(articleId: Long, translatedTitle: String)

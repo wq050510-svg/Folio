@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ fun BriefingScreen(
     val bodyFontSize = FolioTheme.bodyFontSizeSp
     val snackbarHostState = remember { SnackbarHostState() }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     // Daily rollover reset: automatically clears previous days' briefings when entering/resuming on a new date
     LifecycleResumeEffect(Unit) {
@@ -145,7 +148,7 @@ fun BriefingScreen(
                         }
                         if (state.briefings.isNotEmpty()) {
                             IconButton(
-                                onClick = { viewModel.clearAllBriefings() },
+                                onClick = { showClearConfirmDialog = true },
                                 modifier = Modifier
                                     .size(34.dp)
                                     .testTag("btn_clear_briefings")
@@ -302,6 +305,44 @@ fun BriefingScreen(
                 }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            containerColor = colors.background,
+            title = {
+                Text(
+                    text = "清空全部简报？",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "将清空今日已生成及归档的全部 AI 简报，此操作不可撤销。",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        viewModel.clearAllBriefings()
+                    }
+                ) {
+                    Text("确认清空", color = colors.editorialAccent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("取消", color = colors.textSecondary)
+                }
+            }
+        )
     }
 
     if (showHistorySheet) {

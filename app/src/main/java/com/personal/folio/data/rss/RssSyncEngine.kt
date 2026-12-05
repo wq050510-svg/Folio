@@ -11,6 +11,9 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -231,20 +234,43 @@ class RssSyncEngine @Inject constructor(
         // Try RFC 1123 (RSS 2.0 standard)
         runCatching { return ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
 
-        val patterns = listOf(
+        val zonedPatterns = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
             "EEE, d MMM yyyy HH:mm:ss Z",
             "EEE, dd MMM yyyy HH:mm:ss z",
             "EEE, d MMM yyyy HH:mm:ss z",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd"
+            "yyyy-MM-dd HH:mm:ss Z",
+            "yyyy-MM-dd HH:mm:ss XXX"
         )
-        for (pattern in patterns) {
+        for (pattern in zonedPatterns) {
             runCatching {
                 val fmt = DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
                 return ZonedDateTime.parse(trimmed, fmt).toInstant().toEpochMilli()
+            }
+        }
+
+        val zone = ZoneId.systemDefault()
+        val localDateTimePatterns = listOf(
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy/MM/dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
+            "yyyy/MM/dd HH:mm"
+        )
+        for (pattern in localDateTimePatterns) {
+            runCatching {
+                val fmt = DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
+                return LocalDateTime.parse(trimmed, fmt).atZone(zone).toInstant().toEpochMilli()
+            }
+        }
+
+        val localDatePatterns = listOf("yyyy-MM-dd", "yyyy/MM/dd")
+        for (pattern in localDatePatterns) {
+            runCatching {
+                val fmt = DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
+                return LocalDate.parse(trimmed, fmt).atStartOfDay(zone).toInstant().toEpochMilli()
             }
         }
         return System.currentTimeMillis()

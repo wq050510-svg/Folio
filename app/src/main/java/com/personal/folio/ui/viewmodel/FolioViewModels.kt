@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.personal.folio.data.ai.BriefingCitationParser
 import com.personal.folio.data.ai.TranslationStreamState
 import com.personal.folio.data.local.dao.ArticleWithFeedRow
+import com.personal.folio.data.local.dao.FeedArticleRow
 import com.personal.folio.data.local.dao.FeedWithUnreadCountRow
 import com.personal.folio.data.local.entity.AiProviderEntity
 import com.personal.folio.data.local.entity.CategoryEntity
@@ -23,12 +24,14 @@ import com.personal.folio.domain.model.TranslatedParagraph
 import com.personal.folio.domain.model.UserPreferences
 import com.personal.folio.worker.WorkScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -193,16 +196,50 @@ sealed class FeedFilter {
     data class Source(val feedId: Long, val title: String) : FeedFilter()
 }
 
+data class FeedQueryState(
+    val filter: FeedFilter = FeedFilter.All,
+    val unreadOnly: Boolean = false,
+    val scrollResetVersion: Long = 0L
+) {
+    fun withFilter(newFilter: FeedFilter): FeedQueryState =
+        if (filter == newFilter) this
+        else copy(filter = newFilter, scrollResetVersion = scrollResetVersion + 1L)
+
+    fun withToggledUnreadOnly(): FeedQueryState =
+        copy(unreadOnly = !unreadOnly, scrollResetVersion = scrollResetVersion + 1L)
+}
+
+class FeedScrollResetTracker(initialConsumedVersion: Long = 0L) {
+    var consumedVersion: Long = initialConsumedVersion
+        private set
+
+    fun shouldScrollToTop(version: Long): Boolean = version > consumedVersion
+
+    fun markConsumed(version: Long) {
+        if (version > consumedVersion) {
+            consumedVersion = version
+        }
+    }
+}
+
+data class FeedFeedback(
+    val id: Long = System.nanoTime(),
+    val message: String,
+    val undoMarkReadIds: List<Long> = emptyList()
+)
+
 data class FeedUiState(
     val categories: List<CategoryEntity> = emptyList(),
     val feeds: List<FeedWithUnreadCountRow> = emptyList(),
-    val articles: List<ArticleWithFeedRow> = emptyList(),
+    val articles: List<FeedArticleRow> = emptyList(),
+    val unreadCount: Int = 0,
     val filter: FeedFilter = FeedFilter.All,
     val unreadOnly: Boolean = false,
+    val scrollResetVersion: Long = 0L,
     val isRefreshing: Boolean = false,
     val isAddingFeed: Boolean = false,
     val isTranslatingTitles: Boolean = false,
-    val feedbackMessage: String? = null
+    val feedback: FeedFeedback? = null
 )
 
 @HiltViewModel
@@ -210,51 +247,69 @@ class FeedViewModel @Inject constructor(
     private val repository: FolioRepository
 ) : ViewModel() {
 
-    private val _filter = MutableStateFlow<FeedFilter>(FeedFilter.All)
-    private val _unreadOnly = MutableStateFlow(false)
+    private data class FeedStatusFlags(
+        val isRefreshing: Boolean,
+        val isAddingFeed: Boolean,
+        val isTranslatingTitles: Boolean,
+        val feedback: FeedFeedback?
+    )
+
+    private val _queryState = MutableStateFlow(FeedQueryState())
+    private val scrollResetTracker = FeedScrollResetTracker()
     private val _isRefreshing = MutableStateFlow(false)
     private val _isAddingFeed = MutableStateFlow(false)
     private val _isTranslatingTitles = MutableStateFlow(false)
-    private val _feedback = MutableStateFlow<String?>(null)
+    private val _feedback = MutableStateFlow<FeedFeedback?>(null)
 
     val uiState: StateFlow<FeedUiState> = combine(
         combine(repository.categoriesFlow, repository.feedsWithUnreadFlow) { c, fs -> c to fs },
-        repository.articlesWithFeedFlow,
-        _filter,
-        _unreadOnly,
+        repository.feedArticlesFlow,
+        _queryState,
         combine(_isRefreshing, _isAddingFeed, _isTranslatingTitles, _feedback) { r, a, t, f ->
-            listOf(r, a, t, f)
+            FeedStatusFlags(r, a, t, f)
         }
-    ) { (categories, feeds), allArticles, filter, unreadOnly, status ->
+    ) { (categories, feeds), allArticles, query, status ->
         val filtered = allArticles.filter { row ->
-            val matchFilter = when (filter) {
+            val matchFilter = when (val filter = query.filter) {
                 is FeedFilter.All -> true
-                is FeedFilter.Starred -> row.article.isStarred
+                is FeedFilter.Starred -> row.isStarred
                 is FeedFilter.Category -> row.categoryId == filter.categoryId
-                is FeedFilter.Source -> row.article.feedId == filter.feedId
+                is FeedFilter.Source -> row.feedId == filter.feedId
             }
-            val matchUnread = !unreadOnly || !row.article.isRead
+            val matchUnread = !query.unreadOnly || !row.isRead
             matchFilter && matchUnread
         }
+        val unreadInView = if (query.unreadOnly) filtered.size else filtered.count { !it.isRead }
         FeedUiState(
             categories = categories,
             feeds = feeds,
             articles = filtered,
-            filter = filter,
-            unreadOnly = unreadOnly,
-            isRefreshing = status[0] as Boolean,
-            isAddingFeed = status[1] as Boolean,
-            isTranslatingTitles = status[2] as Boolean,
-            feedbackMessage = status[3] as String?
+            unreadCount = unreadInView,
+            filter = query.filter,
+            unreadOnly = query.unreadOnly,
+            scrollResetVersion = query.scrollResetVersion,
+            isRefreshing = status.isRefreshing,
+            isAddingFeed = status.isAddingFeed,
+            isTranslatingTitles = status.isTranslatingTitles,
+            feedback = status.feedback
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FeedUiState())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FeedUiState())
 
     fun setFilter(filter: FeedFilter) {
-        _filter.value = filter
+        _queryState.update { it.withFilter(filter) }
     }
 
     fun toggleUnreadOnly() {
-        _unreadOnly.value = !_unreadOnly.value
+        _queryState.update { it.withToggledUnreadOnly() }
+    }
+
+    fun hasPendingScrollReset(version: Long): Boolean =
+        scrollResetTracker.shouldScrollToTop(version)
+
+    fun markScrollResetConsumed(version: Long) {
+        scrollResetTracker.markConsumed(version)
     }
 
     fun refreshFeeds() {
@@ -262,18 +317,19 @@ class FeedViewModel @Inject constructor(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val res = when (val f = _filter.value) {
+                val res = when (val f = _queryState.value.filter) {
                     is FeedFilter.Category -> repository.syncCategoryFeeds(f.categoryId)
                     is FeedFilter.Source -> repository.syncSingleFeed(f.feedId)
                     else -> repository.syncAllFeeds()
                 }
-                _feedback.value = when {
+                val message = when {
                     res.syncedFeeds == 0 && res.failedFeeds.isEmpty() -> "暂无订阅源，请先添加订阅源"
                     res.failedFeeds.isNotEmpty() -> "更新完成：新增 ${res.newArticles} 篇，${res.failedFeeds.size} 个信源暂不可达"
                     else -> "更新完成：新增 ${res.newArticles} 篇（跳过未变更 ${res.skippedNotModified} 源）"
                 }
+                _feedback.value = FeedFeedback(message = message)
             } catch (e: Exception) {
-                _feedback.value = e.message ?: "刷新失败"
+                _feedback.value = FeedFeedback(message = e.message ?: "刷新失败")
             } finally {
                 _isRefreshing.value = false
             }
@@ -286,10 +342,10 @@ class FeedViewModel @Inject constructor(
             _isAddingFeed.value = true
             try {
                 val saved = repository.addFeedByUrl(inputUrl = url, runAutoClassify = true)
-                _feedback.value = "已订阅并拉取：${saved.title}"
+                _feedback.value = FeedFeedback(message = "已订阅并拉取：${saved.title}")
                 onSuccess()
             } catch (e: Exception) {
-                _feedback.value = e.message ?: "添加订阅源失败"
+                _feedback.value = FeedFeedback(message = e.message ?: "添加订阅源失败")
             } finally {
                 _isAddingFeed.value = false
             }
@@ -301,15 +357,17 @@ class FeedViewModel @Inject constructor(
         viewModelScope.launch {
             _isTranslatingTitles.value = true
             try {
-                val currentList = uiState.value.articles.map { it.article }
-                val count = repository.translateTitlesBatch(currentList)
-                _feedback.value = if (count > 0) {
-                    "已翻译 $count 条外文标题（中文标题自动跳过）"
-                } else {
-                    "当前列表前 20 篇无需翻译"
-                }
+                val currentList = uiState.value.articles
+                val count = repository.translateFeedTitlesBatch(currentList)
+                _feedback.value = FeedFeedback(
+                    message = if (count > 0) {
+                        "已翻译 $count 条外文标题（中文标题自动跳过）"
+                    } else {
+                        "当前列表前 20 篇无需翻译"
+                    }
+                )
             } catch (e: Exception) {
-                _feedback.value = e.message ?: "标题翻译失败"
+                _feedback.value = FeedFeedback(message = e.message ?: "标题翻译失败")
             } finally {
                 _isTranslatingTitles.value = false
             }
@@ -318,9 +376,28 @@ class FeedViewModel @Inject constructor(
 
     fun markAllRead() {
         viewModelScope.launch {
-            val catId = (_filter.value as? FeedFilter.Category)?.categoryId
-            repository.markAllRead(catId)
-            _feedback.value = "已全部标记为已读"
+            val markedIds = when (val f = _queryState.value.filter) {
+                is FeedFilter.Category -> repository.markAllReadReturningIds(categoryId = f.categoryId)
+                is FeedFilter.Source -> repository.markAllReadReturningIds(feedId = f.feedId)
+                is FeedFilter.Starred -> repository.markAllReadReturningIds(starredOnly = true)
+                is FeedFilter.All -> repository.markAllReadReturningIds()
+            }
+            _feedback.value = if (markedIds.isEmpty()) {
+                FeedFeedback(message = "当前栏目没有未读文章")
+            } else {
+                FeedFeedback(
+                    message = "已将 ${markedIds.size} 篇标为已读",
+                    undoMarkReadIds = markedIds
+                )
+            }
+        }
+    }
+
+    fun undoMarkAllRead(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.restoreArticlesUnread(ids)
+            _feedback.value = FeedFeedback(message = "已撤销，恢复 ${ids.size} 篇未读")
         }
     }
 
@@ -780,7 +857,10 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { repository.setThemeMode(mode) }
+        viewModelScope.launch {
+            repository.setFollowSystemDarkMode(false)
+            repository.setThemeMode(mode)
+        }
     }
 
     fun setFollowSystemDarkMode(enabled: Boolean) {

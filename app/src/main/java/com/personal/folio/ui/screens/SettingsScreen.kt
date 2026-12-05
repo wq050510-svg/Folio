@@ -183,8 +183,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("跟随系统自动切换夜间模式", fontSize = 14.5.sp, color = colors.textPrimary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text("跟随系统自动切换夜间模式", fontSize = 14.5.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = if (prefs.followSystemDarkMode) {
                                         "浅色使用「日光纸感」· 深色自动切换至「${prefs.darkThemeChoice.displayName}」"
@@ -192,6 +197,7 @@ fun SettingsScreen(
                                         "开启后随系统深浅色自动切换，关闭则手动固定下方主题"
                                     },
                                     fontSize = 12.sp,
+                                    lineHeight = 17.sp,
                                     color = colors.textSecondary
                                 )
                             }
@@ -310,7 +316,10 @@ fun SettingsScreen(
                     steps = 13,
                     colors = SliderDefaults.colors(
                         thumbColor = colors.accent,
-                        activeTrackColor = colors.accent
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = colors.divider,
+                        activeTickColor = colors.background.copy(alpha = 0.6f),
+                        inactiveTickColor = colors.textMuted.copy(alpha = 0.45f)
                     ),
                     modifier = Modifier.testTag("slider_font_size")
                 )
@@ -568,9 +577,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("RSS 与网页抓取走代理", fontSize = 14.5.sp, color = colors.textPrimary)
-                                Text("已开系统 VPN (TUN 模式) 时无需开启；本地端口未监听时将自动回退直连", fontSize = 12.sp, color = colors.textSecondary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text("RSS 与网页抓取走代理", fontSize = 14.5.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("已开系统 VPN (TUN 模式) 时无需开启；本地端口未监听时将自动回退直连", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textSecondary)
                             }
                             Switch(
                                 checked = prefs.proxySettings.useProxyForRss,
@@ -595,9 +609,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("AI API 请求走代理", fontSize = 14.5.sp, color = colors.textPrimary)
-                                Text("关闭后可让 DeepSeek 等国内模型直连", fontSize = 12.sp, color = colors.textSecondary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text("AI API 请求走代理", fontSize = 14.5.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("关闭后可让 DeepSeek 等国内模型直连", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textSecondary)
                             }
                             Switch(
                                 checked = prefs.proxySettings.useProxyForAi,
@@ -634,9 +653,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("定时后台刷新订阅源", fontSize = 14.5.sp, color = colors.textPrimary)
-                                Text("每 ${prefs.autoRefreshIntervalHours} 小时静默同步（绝不自动调用 AI）", fontSize = 12.sp, color = colors.textSecondary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text("定时后台刷新订阅源", fontSize = 14.5.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("每 ${prefs.autoRefreshIntervalHours} 小时静默同步（绝不自动调用 AI）", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textSecondary)
                             }
                             Switch(
                                 checked = prefs.autoRefreshEnabled,
@@ -654,9 +678,14 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val hhmm = "%02d:%02d".format(prefs.dailyBriefingHour, prefs.dailyBriefingMinute)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("每日定时自动生成简报", fontSize = 14.5.sp, color = colors.textPrimary)
-                                Text("默认关闭 · 触发时间 $hhmm", fontSize = 12.sp, color = colors.textSecondary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text("每日定时自动生成简报", fontSize = 14.5.sp, lineHeight = 20.sp, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("默认关闭 · 触发时间 $hhmm", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textSecondary)
                             }
                             Switch(
                                 checked = prefs.dailyBriefingScheduleEnabled,

@@ -1,10 +1,14 @@
 package com.personal.folio.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,7 +31,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
@@ -44,6 +50,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,12 +58,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -91,9 +101,36 @@ fun ArticleDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = FolioTheme.colors
     val bodyFontSize = FolioTheme.bodyFontSizeSp
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val articleListState = rememberLazyListState()
     var showOverflowMenu by remember { mutableStateOf(false) }
     var webViewCurrentUrl by remember { mutableStateOf<String?>(null) }
+    var webViewProgress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    val readingProgress by remember {
+        derivedStateOf {
+            val info = articleListState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            when {
+                total <= 1 || lastVisible == null -> 0f
+                articleListState.firstVisibleItemIndex == 0 && articleListState.firstVisibleItemScrollOffset == 0 -> 0f
+                !articleListState.canScrollForward -> 1f
+                else -> ((lastVisible.index + 1).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    BackHandler(enabled = state.isWebViewMode) {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            viewModel.toggleWebViewMode()
+        }
+    }
 
     LaunchedEffect(state.feedbackMessage) {
         val msg = state.feedbackMessage
@@ -230,11 +267,56 @@ fun ArticleDetailScreen(
                                         viewModel.toggleRead()
                                     }
                                 )
+                                if (article != null) {
+                                    val targetUrl = webViewCurrentUrl?.takeIf { it.isNotBlank() } ?: article.url
+                                    DropdownMenuItem(
+                                        text = { Text("在浏览器打开", color = colors.textPrimary) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("分享文章链接", color = colors.textPrimary) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, article.title)
+                                                putExtra(Intent.EXTRA_TEXT, "${article.title}\n$targetUrl")
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(shareIntent, "分享文章"))
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                EditorialHairline()
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    EditorialHairline()
+                    if (state.isWebViewMode && webViewProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { webViewProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = colors.accent,
+                            trackColor = colors.divider
+                        )
+                    } else if (!state.isWebViewMode && readingProgress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(readingProgress)
+                                .height(1.75.dp)
+                                .background(colors.accent)
+                        )
+                    }
+                }
             }
         }
     ) { innerPadding ->
@@ -259,6 +341,12 @@ fun ArticleDetailScreen(
                 ArticleWebView(
                     url = article.url,
                     onUrlChanged = { webViewCurrentUrl = it },
+                    onProgressChanged = { webViewProgress = it },
+                    onWebViewReady = { webViewRef = it },
+                    onWebViewDisposed = {
+                        webViewRef = null
+                        webViewProgress = 0
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -329,13 +417,15 @@ fun ArticleDetailScreen(
             val allText = state.originalParagraphs.joinToString("\n")
             val readingMins = estimateReadingMinutes(allText)
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .testTag("article_detail_scroll"),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)
-            ) {
+            SelectionContainer {
+                LazyColumn(
+                    state = articleListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .testTag("article_detail_scroll"),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)
+                ) {
                 // Header: Monospace meta + Editorial Serif Title
                 item {
                     val domain = extractDomain(article.url)
@@ -525,6 +615,7 @@ fun ArticleDetailScreen(
                 item {
                     Spacer(modifier = Modifier.height(36.dp))
                 }
+            }
             }
         }
     }
@@ -811,6 +902,9 @@ private fun BilingualParagraphPair(
 private fun ArticleWebView(
     url: String,
     onUrlChanged: (String) -> Unit,
+    onProgressChanged: (Int) -> Unit,
+    onWebViewReady: (WebView) -> Unit,
+    onWebViewDisposed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -821,9 +915,16 @@ private fun ArticleWebView(
                 settings.domStorageEnabled = true
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(this, true)
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        onProgressChanged(newProgress)
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
@@ -832,13 +933,20 @@ private fun ArticleWebView(
 
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         super.onPageFinished(view, loadedUrl)
+                        onProgressChanged(100)
                         if (!loadedUrl.isNullOrBlank()) {
                             onUrlChanged(loadedUrl)
                         }
                     }
                 }
+                onWebViewReady(this)
                 loadUrl(url)
             }
+        },
+        onRelease = { webView ->
+            onWebViewDisposed()
+            webView.stopLoading()
+            webView.destroy()
         }
     )
 }

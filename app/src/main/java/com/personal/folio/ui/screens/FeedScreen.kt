@@ -36,8 +36,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -48,9 +50,11 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -64,11 +68,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.personal.folio.data.local.dao.ArticleWithFeedRow
+import com.personal.folio.data.local.dao.FeedArticleRow
 import com.personal.folio.ui.components.EditorialEmptyState
 import com.personal.folio.ui.components.EditorialHairline
 import com.personal.folio.ui.components.MonospaceMetaTag
-import com.personal.folio.ui.components.extractDomain
 import com.personal.folio.ui.components.formatRelativeTime
 import com.personal.folio.ui.theme.FolioTheme
 import com.personal.folio.ui.viewmodel.FeedFilter
@@ -79,6 +82,9 @@ import com.personal.folio.ui.viewmodel.FeedViewModel
 fun FeedScreen(
     onOpenArticle: (Long) -> Unit,
     onNavigateToSources: () -> Unit,
+    tabReselectTick: Int = 0,
+    pendingFilter: FeedFilter? = null,
+    onPendingFilterConsumed: () -> Unit = {},
     viewModel: FeedViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,16 +94,47 @@ fun FeedScreen(
     val scope = rememberCoroutineScope()
     var showQuickAddDialog by remember { mutableStateOf(false) }
     var quickFeedUrl by remember { mutableStateOf("") }
+    var lastHandledReselectTick by remember { mutableIntStateOf(tabReselectTick) }
 
-    // Automatically reset feed list to top whenever switching category/filter or toggling unreadOnly
-    LaunchedEffect(state.filter, state.unreadOnly) {
-        listState.scrollToItem(0)
+    // Apply cross-tab filter jump (e.g., opening a single feed from SourcesScreen)
+    LaunchedEffect(pendingFilter) {
+        if (pendingFilter != null) {
+            viewModel.setFilter(pendingFilter)
+            onPendingFilterConsumed()
+        }
     }
 
-    LaunchedEffect(state.feedbackMessage) {
-        val msg = state.feedbackMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+    // Smoothly return to top when user taps the already-active Feed bottom tab
+    LaunchedEffect(tabReselectTick) {
+        if (tabReselectTick != lastHandledReselectTick) {
+            lastHandledReselectTick = tabReselectTick
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
+
+    // Only reset feed list to top when the user explicitly switches category/filter or toggles unreadOnly,
+    // never when returning from ArticleDetailScreen or re-entering composition under the same filter.
+    LaunchedEffect(state.scrollResetVersion) {
+        if (viewModel.hasPendingScrollReset(state.scrollResetVersion)) {
+            listState.scrollToItem(0)
+            viewModel.markScrollResetConsumed(state.scrollResetVersion)
+        }
+    }
+
+    LaunchedEffect(state.feedback) {
+        val fb = state.feedback ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val hasUndo = fb.undoMarkReadIds.isNotEmpty()
+        val result = snackbarHostState.showSnackbar(
+            message = fb.message,
+            actionLabel = if (hasUndo) "撤销" else null,
+            duration = if (hasUndo) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed && hasUndo) {
+            viewModel.undoMarkAllRead(fb.undoMarkReadIds)
+        } else {
             viewModel.clearFeedback()
         }
     }
@@ -115,26 +152,36 @@ fun FeedScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "信息流",
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                        color = colors.textPrimary
+                        fontSize = 23.sp,
+                        color = colors.textPrimary,
+                        maxLines = 1
                     )
+                    val countSubtitle = when {
+                        state.unreadOnly -> "${state.articles.size} 篇未读"
+                        state.unreadCount > 0 -> "${state.articles.size} 篇 · ${state.unreadCount} 未读"
+                        else -> "${state.articles.size} 篇"
+                    }
                     MonospaceMetaTag(
-                        text = "FOLIO · ${state.articles.size} ARTICLES",
+                        text = countSubtitle,
                         color = colors.textMuted
                     )
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Manual Title Translate Button ("译")
@@ -149,7 +196,7 @@ fun FeedScreen(
                         border = BorderStroke(0.75.dp, colors.divider)
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             if (state.isTranslatingTitles) {
@@ -184,10 +231,12 @@ fun FeedScreen(
                     ) {
                         Text(
                             text = "仅未读",
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (state.unreadOnly) colors.background else colors.textSecondary
+                            color = if (state.unreadOnly) colors.background else colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -202,7 +251,7 @@ fun FeedScreen(
                             Icons.Outlined.Add,
                             contentDescription = "添加订阅源",
                             tint = colors.accent,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
@@ -217,11 +266,11 @@ fun FeedScreen(
                             Icons.Outlined.Refresh,
                             contentDescription = "刷新订阅源",
                             tint = colors.textSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
-                    // Mark All Read Button
+                    // Mark All Read Button (with Snackbar Undo)
                     IconButton(
                         onClick = { viewModel.markAllRead() },
                         modifier = Modifier
@@ -232,7 +281,7 @@ fun FeedScreen(
                             Icons.Outlined.DoneAll,
                             contentDescription = "全部标为已读",
                             tint = colors.textSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -246,6 +295,17 @@ fun FeedScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val activeSource = state.filter as? FeedFilter.Source
+                if (activeSource != null) {
+                    item(key = "active_source_${activeSource.feedId}") {
+                        CategoryFilterChip(
+                            label = "${activeSource.title} ×",
+                            selected = true,
+                            testTag = "filter_active_source",
+                            onClick = { viewModel.setFilter(FeedFilter.All) }
+                        )
+                    }
+                }
                 item {
                     val selected = state.filter is FeedFilter.All
                     CategoryFilterChip(
@@ -325,12 +385,12 @@ fun FeedScreen(
                             .testTag("feed_article_list"),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(state.articles, key = { it.article.id }) { row ->
+                        items(state.articles, key = { it.id }) { row ->
                             SwipeableArticleRow(
                                 row = row,
-                                onClick = { onOpenArticle(row.article.id) },
-                                onToggleRead = { viewModel.toggleRead(row.article.id, row.article.isRead) },
-                                onToggleStar = { viewModel.toggleStar(row.article.id, row.article.isStarred) }
+                                onClick = { onOpenArticle(row.id) },
+                                onToggleRead = { viewModel.toggleRead(row.id, row.isRead) },
+                                onToggleStar = { viewModel.toggleStar(row.id, row.isStarred) }
                             )
                         }
                     }
@@ -444,21 +504,23 @@ private fun CategoryFilterChip(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableArticleRow(
-    row: ArticleWithFeedRow,
+    row: FeedArticleRow,
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     onToggleStar: () -> Unit
 ) {
     val colors = FolioTheme.colors
+    val currentOnToggleRead by rememberUpdatedState(onToggleRead)
+    val currentOnToggleStar by rememberUpdatedState(onToggleStar)
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.EndToStart -> {
-                    onToggleRead()
+                    currentOnToggleRead()
                     false
                 }
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    onToggleStar()
+                    currentOnToggleStar()
                     false
                 }
                 SwipeToDismissBoxValue.Settled -> false
@@ -479,9 +541,9 @@ private fun SwipeableArticleRow(
             ) {
                 MonospaceMetaTag(
                     text = if (isStarSwipe) {
-                        if (row.article.isStarred) "UNSTAR" else "STAR"
+                        if (row.isStarred) "UNSTAR" else "STAR"
                     } else {
-                        if (row.article.isRead) "MARK UNREAD" else "MARK READ"
+                        if (row.isRead) "MARK UNREAD" else "MARK READ"
                     },
                     color = if (isStarSwipe) colors.editorialAccent else colors.accent
                 )
@@ -498,20 +560,18 @@ private fun SwipeableArticleRow(
 
 @Composable
 private fun ArticleListItem(
-    row: ArticleWithFeedRow,
+    row: FeedArticleRow,
     onClick: () -> Unit,
     onToggleStar: () -> Unit
 ) {
     val colors = FolioTheme.colors
-    val article = row.article
-    val isUnread = !article.isRead
-    val domain = extractDomain(article.url)
+    val isUnread = !row.isRead
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.background)
-            .testTag("article_item_${article.id}")
+            .testTag("article_item_${row.id}")
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -533,34 +593,34 @@ private fun ArticleListItem(
                         modifier = Modifier
                             .size(6.dp)
                             .background(colors.accent, CircleShape)
-                            .testTag("unread_dot_${article.id}")
+                            .testTag("unread_dot_${row.id}")
                     )
                 }
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                // Monospace Meta Row
+                // Monospace Meta Row: feed title ellipsizes cleanly while relative time is ALWAYS visible
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val metaText = buildString {
-                        append(row.feedTitle.uppercase())
-                        append(" · ")
-                        append(formatRelativeTime(article.publishedAt))
-                        if (domain.isNotBlank()) {
-                            append(" · ")
-                            append(domain)
-                        }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MonospaceMetaTag(
+                            text = row.feedTitle.uppercase(),
+                            color = colors.textMuted,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        MonospaceMetaTag(
+                            text = " · ${formatRelativeTime(row.publishedAt)}",
+                            color = colors.textMuted
+                        )
                     }
-                    MonospaceMetaTag(
-                        text = metaText,
-                        color = colors.textMuted,
-                        modifier = Modifier.weight(1f)
-                    )
                     if (!row.categoryName.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         MonospaceMetaTag(
                             text = row.categoryName,
                             color = colors.accent.copy(alpha = 0.85f)
@@ -571,7 +631,7 @@ private fun ArticleListItem(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Title (shows translated Chinese title prominently if manually translated)
-                val primaryTitle = article.translatedTitle?.takeIf { it.isNotBlank() } ?: article.title
+                val primaryTitle = row.translatedTitle?.takeIf { it.isNotBlank() } ?: row.title
                 Text(
                     text = primaryTitle,
                     fontFamily = FontFamily.Serif,
@@ -583,10 +643,10 @@ private fun ArticleListItem(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (!article.translatedTitle.isNullOrBlank() && article.translatedTitle != article.title) {
+                if (!row.translatedTitle.isNullOrBlank() && row.translatedTitle != row.title) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = article.title,
+                        text = row.title,
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -602,12 +662,12 @@ private fun ArticleListItem(
                 onClick = onToggleStar,
                 modifier = Modifier
                     .size(30.dp)
-                    .testTag("btn_star_${article.id}")
+                    .testTag("btn_star_${row.id}")
             ) {
                 Icon(
-                    imageVector = if (article.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = if (article.isStarred) "取消星标" else "加星标",
-                    tint = if (article.isStarred) colors.editorialAccent else colors.textMuted.copy(alpha = 0.6f),
+                    imageVector = if (row.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = if (row.isStarred) "取消星标" else "加星标",
+                    tint = if (row.isStarred) colors.editorialAccent else colors.textMuted.copy(alpha = 0.6f),
                     modifier = Modifier.size(18.dp)
                 )
             }

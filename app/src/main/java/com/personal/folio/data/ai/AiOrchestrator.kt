@@ -30,6 +30,12 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class TitleTranslationItem(
+    val id: Long,
+    val title: String,
+    val translatedTitle: String?
+)
+
 sealed class TranslationStreamState {
     data class Loading(val paragraphs: List<TranslatedParagraph>) : TranslationStreamState()
     data class Streaming(val paragraphs: List<TranslatedParagraph>) : TranslationStreamState()
@@ -131,11 +137,16 @@ class AiOrchestrator @Inject constructor(
         return updatedCount
     }
 
-    suspend fun translateTitlesBatch(articles: List<ArticleEntity>): Int {
+    suspend fun translateTitlesBatch(articles: List<ArticleEntity>): Int =
+        translateTitleItems(
+            articles.map { TitleTranslationItem(it.id, it.title, it.translatedTitle) }
+        )
+
+    suspend fun translateTitleItems(items: List<TitleTranslationItem>): Int {
         val provider = resolveProviderForTask(AiTaskType.TRANSLATE_TITLES)
             ?: throw IllegalStateException("请先在「设置 → AI 服务商」填写 API Key")
 
-        val candidates = articles
+        val candidates = items
             .filter { it.translatedTitle.isNullOrBlank() && !LanguageDetector.isPrimarilyChinese(it.title) }
             .take(20)
         if (candidates.isEmpty()) return 0
