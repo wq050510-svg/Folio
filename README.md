@@ -12,7 +12,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A8382B?style=flat-square)](LICENSE)
 
-[下载最新版本](https://github.com/wq050510-svg/Folio/releases/latest) · [精选 OPML 信源](opml/) · [反馈问题](https://github.com/wq050510-svg/Folio/issues)
+[下载最新版本](https://github.com/wq050510-svg/Folio/releases/latest) · [系统架构文档](ARCHITECTURE.md) · [精选 OPML 信源](opml/) · [反馈问题](https://github.com/wq050510-svg/Folio/issues)
 
 </div>
 
@@ -37,7 +37,7 @@
 - **多方式入源**：支持直接输入 RSS / Atom URL、主页 HTML `<link rel="alternate">` 自动探测，以及标准 **OPML 2.0** 导入导出。
 - **并发与增量同步**：8 并发异步流式拉取 + `ETag` / `Last-Modified`（304 跳过），内置 `Readability4J` 自动清洗正文噪声，剥离 CSS 隐藏 DOM 与重复导语标题。
 - **WebView 登录态复用**：内置 `WebView` 网页模式兜底，一键将 `CookieManager` 登录态同步至 OkHttp `CookieJar`。
-- **独立双通道代理路由**：支持本地 `HTTP` / `SOCKS5` 代理，独立拆分 **「RSS 与网页抓取走代理」** 与 **「AI API 请求走代理」**（例如海外信源走代理、国内大模型直连），本机代理端口不可达时自动平滑回退直连。
+- **独立双通道代理路由**：支持本地 `HTTP` / `SOCKS5` 代理，独立拆分 **「RSS 与网页抓取走代理」** 与 **「AI API 请求走代理」**（例如海外信源走代理、国内大模型直连）；仅在本机环回代理端口不可达（`ConnectException`）时回退直连，其余超时、TLS 异常与远端代理故障严格 Fail-Closed，防止流量与 Cookie 静默泄露。
 
 ### 3. 100% 手动可控 AI 能力（绝不后台偷跑 Token）
 
@@ -52,8 +52,8 @@
 
 ### 4. 纯本地存储与完整备份
 
-- 分类、订阅源、正文、译文、摘要、简报、配置与 Token 统计全部落盘本地 **Room (SQLite)** 与 **DataStore**，零云端账号依赖，且已禁用 Android 自动云端备份以防泄露 API Key。
-- 内置 **OPML 导出** 与 **整库本地 JSON 备份 / 一键恢复**。
+- 分类、订阅源、正文、译文、摘要、简报、配置与 Token 统计全部落盘本地 **Room (SQLite)** 与 **DataStore**，零云端账号依赖；已通过 `allowBackup="false"` 与 Android 12+ `data_extraction_rules` 同时禁止云备份和设备迁移导出。
+- 内置 **OPML 导出** 与 **整库本地 JSON 备份 / 一键恢复**（导出 JSON 默认自动清空 API Key 字段以防明文密钥泄露）。
 
 ---
 
@@ -94,20 +94,21 @@ Folio/
 │   ├── data/
 │   │   ├── ai/            # OpenAiClient (SSE)、AiOrchestrator、AiParsers
 │   │   ├── local/         # Room Database、DAO、Entities
-│   │   ├── network/       # 双通道代理路由 (ProxyRouteResolver)、CookieJar
+│   │   ├── network/       # 双通道代理路由、共享 OkHttp 池、安全 HTTP 执行与 UrlSafetyValidator、CookieJar
 │   │   ├── preferences/   # DataStore 用户配置与 Token 统计
-│   │   ├── repository/    # FolioRepository 核心业务编排与 JSON 备份恢复
-│   │   └── rss/           # RSS 并发同步、HTML 自动探测、Readability 全文提取、OPML
+│   │   ├── repository/    # FolioRepository 核心业务编排与脱敏 JSON 备份恢复
+│   │   └── rss/           # RSS 并发同步、HTML 自动探测、Readability 全文提取、迭代式 OPML 解析
 │   ├── di/                # Hilt 依赖注入模块
 │   ├── domain/model/      # 领域模型与枚举
 │   ├── ui/
-│   │   ├── components/    # 期刊风格公共组件
+│   │   ├── components/    # 期刊风格公共组件与 IO 线程 SAF 文件读写
 │   │   ├── screens/       # 信息流、文章精读、每日简报、订阅源、设置
 │   │   ├── theme/         # Editorial Ink 三套护眼主题与排版系统
-│   │   └── viewmodel/     # 页面状态持有者
-│   └── worker/            # WorkManager 定时刷新与每日简报 Worker
-├── app/src/test/          # 本地离线单元测试（含 MockWebServer / Robolectric）
+│   │   └── viewmodel/     # 6 个独立页面 ViewModel（App / Briefing / Feed / Sources / ArticleDetail / Settings）
+│   └── worker/            # WorkManager 带网络约束定时刷新与每日简报 Worker
+├── app/src/test/          # 9 套 37 项本地离线单元测试（含 MockWebServer / 安全与边界回归）
 ├── app/src/androidTest/   # 真机端到端 UI 测试
+├── ARCHITECTURE.md        # 系统架构图、Mermaid 时序图与安全边界详解
 └── opml/                  # 精选跨领域 OPML 订阅源合集
 ```
 
