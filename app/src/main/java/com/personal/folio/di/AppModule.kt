@@ -30,7 +30,7 @@ object AppModule {
         ignoreUnknownKeys = true
         isLenient = true
         encodeDefaults = true
-        prettyPrint = true
+        prettyPrint = false
     }
 
     @Provides
