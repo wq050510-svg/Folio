@@ -64,8 +64,8 @@ class UserPreferencesRepository @Inject constructor(
                 protocol = prefs[Keys.PROXY_PROTOCOL]?.let { name ->
                     ProxyProtocol.entries.firstOrNull { it.name == name }
                 } ?: ProxyProtocol.HTTP,
-                host = prefs[Keys.PROXY_HOST] ?: "127.0.0.1",
-                port = prefs[Keys.PROXY_PORT] ?: 7890,
+                host = (prefs[Keys.PROXY_HOST] ?: "127.0.0.1").trim().ifBlank { "127.0.0.1" },
+                port = (prefs[Keys.PROXY_PORT] ?: 7890).coerceIn(1, 65535),
                 useProxyForRss = prefs[Keys.USE_PROXY_RSS] ?: false,
                 useProxyForAi = prefs[Keys.USE_PROXY_AI] ?: false
             ),
@@ -76,10 +76,10 @@ class UserPreferencesRepository @Inject constructor(
                 briefingPrompt = prefs[Keys.PROMPT_BRIEFING] ?: PromptDefaults.DAILY_BRIEFING
             ),
             autoRefreshEnabled = prefs[Keys.AUTO_REFRESH_ENABLED] ?: false,
-            autoRefreshIntervalHours = prefs[Keys.AUTO_REFRESH_INTERVAL_HOURS] ?: 4,
+            autoRefreshIntervalHours = (prefs[Keys.AUTO_REFRESH_INTERVAL_HOURS] ?: 4).coerceIn(1, 24),
             dailyBriefingScheduleEnabled = prefs[Keys.DAILY_BRIEFING_ENABLED] ?: false,
-            dailyBriefingHour = prefs[Keys.DAILY_BRIEFING_HOUR] ?: 7,
-            dailyBriefingMinute = prefs[Keys.DAILY_BRIEFING_MINUTE] ?: 30
+            dailyBriefingHour = (prefs[Keys.DAILY_BRIEFING_HOUR] ?: 7).coerceIn(0, 23),
+            dailyBriefingMinute = (prefs[Keys.DAILY_BRIEFING_MINUTE] ?: 30).coerceIn(0, 59)
         )
     }
 
@@ -151,14 +151,19 @@ class UserPreferencesRepository @Inject constructor(
         context.folioDataStore.data.first()[Keys.SYNCED_COOKIES_JSON]
 
     suspend fun restoreFromBackup(prefs: UserPreferences) {
+        val safeDarkChoice = if (prefs.darkThemeChoice == ThemeMode.DAYLIGHT_PAPER) {
+            ThemeMode.CHARCOAL_DUSK
+        } else {
+            prefs.darkThemeChoice
+        }
         context.folioDataStore.edit { store ->
             store[Keys.THEME_MODE] = prefs.themeMode.name
             store[Keys.FOLLOW_SYSTEM_DARK_MODE] = prefs.followSystemDarkMode
-            store[Keys.DARK_THEME_CHOICE] = prefs.darkThemeChoice.name
-            store[Keys.FONT_SIZE_SP] = prefs.fontSizeSp
+            store[Keys.DARK_THEME_CHOICE] = safeDarkChoice.name
+            store[Keys.FONT_SIZE_SP] = prefs.fontSizeSp.coerceIn(13.5f, 22.0f)
             store[Keys.PROXY_PROTOCOL] = prefs.proxySettings.protocol.name
-            store[Keys.PROXY_HOST] = prefs.proxySettings.host
-            store[Keys.PROXY_PORT] = prefs.proxySettings.port
+            store[Keys.PROXY_HOST] = prefs.proxySettings.host.trim().ifBlank { "127.0.0.1" }
+            store[Keys.PROXY_PORT] = prefs.proxySettings.port.coerceIn(1, 65535)
             store[Keys.USE_PROXY_RSS] = prefs.proxySettings.useProxyForRss
             store[Keys.USE_PROXY_AI] = prefs.proxySettings.useProxyForAi
             store[Keys.PROMPT_CLASSIFY] = prefs.prompts.classifyPrompt
@@ -166,10 +171,10 @@ class UserPreferencesRepository @Inject constructor(
             store[Keys.PROMPT_SUMMARY] = prefs.prompts.summaryPrompt
             store[Keys.PROMPT_BRIEFING] = prefs.prompts.briefingPrompt
             store[Keys.AUTO_REFRESH_ENABLED] = prefs.autoRefreshEnabled
-            store[Keys.AUTO_REFRESH_INTERVAL_HOURS] = prefs.autoRefreshIntervalHours
+            store[Keys.AUTO_REFRESH_INTERVAL_HOURS] = prefs.autoRefreshIntervalHours.coerceIn(1, 24)
             store[Keys.DAILY_BRIEFING_ENABLED] = prefs.dailyBriefingScheduleEnabled
-            store[Keys.DAILY_BRIEFING_HOUR] = prefs.dailyBriefingHour
-            store[Keys.DAILY_BRIEFING_MINUTE] = prefs.dailyBriefingMinute
+            store[Keys.DAILY_BRIEFING_HOUR] = prefs.dailyBriefingHour.coerceIn(0, 23)
+            store[Keys.DAILY_BRIEFING_MINUTE] = prefs.dailyBriefingMinute.coerceIn(0, 59)
         }
     }
 

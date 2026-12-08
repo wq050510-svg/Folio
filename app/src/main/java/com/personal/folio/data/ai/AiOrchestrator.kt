@@ -8,10 +8,8 @@ import com.personal.folio.data.local.dao.DailyBriefingDao
 import com.personal.folio.data.local.dao.FeedDao
 import com.personal.folio.data.local.dao.TokenUsageDao
 import com.personal.folio.data.local.entity.AiProviderEntity
-import com.personal.folio.data.local.entity.ArticleEntity
 import com.personal.folio.data.local.entity.CategoryEntity
 import com.personal.folio.data.local.entity.DailyBriefingEntity
-import com.personal.folio.data.local.entity.FeedEntity
 import com.personal.folio.data.local.entity.TokenUsageEntity
 import com.personal.folio.data.preferences.UserPreferencesRepository
 import com.personal.folio.data.rss.FullTextExtractor
@@ -21,10 +19,12 @@ import com.personal.folio.domain.model.BriefingTimeRange
 import com.personal.folio.domain.model.PromptDefaults
 import com.personal.folio.domain.model.TaskRole
 import com.personal.folio.domain.model.TranslatedParagraph
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -34,6 +34,11 @@ data class TitleTranslationItem(
     val id: Long,
     val title: String,
     val translatedTitle: String?
+)
+
+data class ClassifyAllResult(
+    val updatedCount: Int,
+    val failedCount: Int = 0
 )
 
 sealed class TranslationStreamState {
@@ -59,7 +64,9 @@ class AiOrchestrator @Inject constructor(
     private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     suspend fun resolveProviderForTask(taskType: AiTaskType): AiProviderEntity? {
-        val providers = aiProviderDao.getAll().filter { it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank() }
+        val providers = aiProviderDao.getAll().filter {
+            it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
+        }
         if (providers.isEmpty()) return null
 
         val desiredRole = when (taskType) {
@@ -75,25 +82,27 @@ class AiOrchestrator @Inject constructor(
         return providers.first()
     }
 
-    suspend fun classifyFeed(
+    /**
+     * Classifies a feed using AI. Propagates network/API/cancellation exceptions instead of silently
+     * returning uncategorized; returns null only when no provider/candidates exist or the model did not
+     * produce a valid category name.
+     */
+    suspend fun classifyFeedOrNull(
         feedTitle: String,
         feedDescription: String?,
-        sampleTitles: List<String>
-    ): CategoryEntity {
-        val categories = categoryDao.getAll()
-        val uncategorized = categories.firstOrNull { it.name == PromptDefaults.UNCATEGORIZED }
-            ?: CategoryEntity(name = PromptDefaults.UNCATEGORIZED, sortOrder = 99, isSystemDefault = true).let {
-                val newId = categoryDao.insert(it)
-                categoryDao.getById(newId) ?: categories.last()
-            }
-
-        val provider = resolveProviderForTask(AiTaskType.CLASSIFY_FEED) ?: return uncategorized
-        val candidateNames = categories
+        sampleTitles: List<String>,
+        categories: List<CategoryEntity>? = null,
+        providerOverride: AiProviderEntity? = null,
+        classifyPromptOverride: String? = null
+    ): CategoryEntity? {
+        val allCategories = categories ?: categoryDao.getAll()
+        val provider = providerOverride ?: resolveProviderForTask(AiTaskType.CLASSIFY_FEED) ?: return null
+        val candidateNames = allCategories
             .map { it.name }
             .filter { it != PromptDefaults.UNCATEGORIZED }
-        if (candidateNames.isEmpty()) return uncategorized
+        if (candidateNames.isEmpty()) return null
 
-        val prefs = preferencesRepository.getPreferences()
+        val classifyPrompt = classifyPromptOverride ?: preferencesRepository.getPreferences().prompts.classifyPrompt
         val userPrompt = buildString {
             appendLine("候选分类列表：${candidateNames.joinToString("、")}")
             appendLine("订阅源名称：$feedTitle")
@@ -106,41 +115,106 @@ class AiOrchestrator @Inject constructor(
             }
         }
 
-        return runCatching {
-            val result = openAiClient.chatCompletion(
-                baseUrl = provider.baseUrl,
-                apiKey = provider.apiKey,
-                modelId = provider.modelId,
-                systemPrompt = prefs.prompts.classifyPrompt,
-                userPrompt = userPrompt,
-                temperature = 0.1
-            )
-            recordUsage(provider, AiTaskType.CLASSIFY_FEED, result.promptTokens, result.completionTokens, result.modelUsed)
-            val matchedName = ClassificationParser.parseCategoryName(result.content, candidateNames)
-            categories.firstOrNull { it.name == matchedName } ?: uncategorized
-        }.getOrElse { uncategorized }
+        val result = openAiClient.chatCompletion(
+            baseUrl = provider.baseUrl,
+            apiKey = provider.apiKey,
+            modelId = provider.modelId,
+            systemPrompt = classifyPrompt,
+            userPrompt = userPrompt,
+            temperature = 0.1
+        )
+        recordUsage(provider, AiTaskType.CLASSIFY_FEED, result.promptTokens, result.completionTokens, result.modelUsed)
+        val matchedName = ClassificationParser.parseCategoryName(result.content, candidateNames)
+        return allCategories.firstOrNull { it.name == matchedName }
     }
 
-    suspend fun classifyAllFeedsWithAi(): Int {
+    suspend fun classifyFeed(
+        feedTitle: String,
+        feedDescription: String?,
+        sampleTitles: List<String>
+    ): CategoryEntity {
+        val categories = categoryDao.getAll()
+        val uncategorized = ensureUncategorizedCategory(categories)
+        return try {
+            classifyFeedOrNull(
+                feedTitle = feedTitle,
+                feedDescription = feedDescription,
+                sampleTitles = sampleTitles,
+                categories = categories
+            ) ?: uncategorized
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            uncategorized
+        }
+    }
+
+    suspend fun classifyAllFeedsWithAi(): ClassifyAllResult {
         val provider = resolveProviderForTask(AiTaskType.CLASSIFY_FEED)
             ?: throw IllegalStateException("请先在「设置 → AI 服务商」填写 API Key")
+        val categories = categoryDao.getAll()
+        val uncategorized = ensureUncategorizedCategory(categories)
+        val classifyPrompt = preferencesRepository.getPreferences().prompts.classifyPrompt
         val feeds = feedDao.getAll()
         var updatedCount = 0
+        var failedCount = 0
+        var consecutiveFailures = 0
+
         for (feed in feeds) {
             val latestTitles = articleDao.getLatestByFeed(feed.id, 5).map { it.title }
-            val targetCategory = classifyFeed(feed.title, feed.description, latestTitles)
-            if (feed.categoryId != targetCategory.id) {
-                feedDao.updateCategory(feed.id, targetCategory.id)
+            val matched = try {
+                val res = classifyFeedOrNull(
+                    feedTitle = feed.title,
+                    feedDescription = feed.description,
+                    sampleTitles = latestTitles,
+                    categories = categories,
+                    providerOverride = provider,
+                    classifyPromptOverride = classifyPrompt
+                )
+                consecutiveFailures = 0
+                res
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedCount++
+                consecutiveFailures++
+                // Abort immediately on auth/config errors or repeated failures without overwriting existing categories
+                if (isFatalAiConfigError(e) || (consecutiveFailures >= 3 && updatedCount == 0)) {
+                    throw e
+                }
+                continue
+            }
+
+            val targetCategoryId = when {
+                matched != null -> matched.id
+                feed.categoryId == null -> uncategorized.id
+                else -> feed.categoryId
+            }
+            if (feed.categoryId != targetCategoryId) {
+                feedDao.updateCategory(feed.id, targetCategoryId)
                 updatedCount++
             }
         }
-        return updatedCount
+        return ClassifyAllResult(updatedCount = updatedCount, failedCount = failedCount)
     }
 
-    suspend fun translateTitlesBatch(articles: List<ArticleEntity>): Int =
-        translateTitleItems(
-            articles.map { TitleTranslationItem(it.id, it.title, it.translatedTitle) }
+    private suspend fun ensureUncategorizedCategory(existing: List<CategoryEntity>): CategoryEntity {
+        existing.firstOrNull { it.name == PromptDefaults.UNCATEGORIZED }?.let { return it }
+        val insertedId = categoryDao.insert(
+            CategoryEntity(name = PromptDefaults.UNCATEGORIZED, sortOrder = 99, isSystemDefault = true)
         )
+        if (insertedId != -1L) {
+            categoryDao.getById(insertedId)?.let { return it }
+        }
+        return categoryDao.getByName(PromptDefaults.UNCATEGORIZED)
+            ?: throw IllegalStateException("无法创建或读取默认「未分类」分类")
+    }
+
+    private fun isFatalAiConfigError(e: Exception): Boolean {
+        if (e is IllegalArgumentException) return true
+        val msg = e.message.orEmpty()
+        return msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.contains("HTTP 404")
+    }
 
     suspend fun translateTitleItems(items: List<TitleTranslationItem>): Int {
         val provider = resolveProviderForTask(AiTaskType.TRANSLATE_TITLES)
@@ -211,7 +285,7 @@ class AiOrchestrator @Inject constructor(
         }
 
         val sourceText = article.fullTextContent?.takeIf { it.isNotBlank() } ?: article.rawContent
-        val originalParagraphs = fullTextExtractor.extractParagraphs(sourceText)
+        val originalParagraphs = fullTextExtractor.extractCleanArticleParagraphs(sourceText, article.title)
             .ifEmpty { listOf(article.title) }
 
         val initialList = originalParagraphs.mapIndexed { idx, orig ->
@@ -252,7 +326,15 @@ class AiOrchestrator @Inject constructor(
                         emit(TranslationStreamState.Streaming(latestList))
                     }
                     is SseStreamEvent.Completed -> {
+                        if (event.fullText.isBlank()) {
+                            emit(TranslationStreamState.Error("翻译返回内容为空，请稍后重试"))
+                            return@collect
+                        }
                         val finalMap = StreamingParagraphParser.parse(event.fullText, originalParagraphs.size)
+                        if (finalMap.isEmpty()) {
+                            emit(TranslationStreamState.Error("未能解析出有效译文，请重试"))
+                            return@collect
+                        }
                         latestList = originalParagraphs.mapIndexed { idx, orig ->
                             TranslatedParagraph(
                                 index = idx,
@@ -273,6 +355,8 @@ class AiOrchestrator @Inject constructor(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(TranslationStreamState.Error(e.message ?: "翻译失败，请检查 AI 服务商配置或网络"))
         }
@@ -299,7 +383,8 @@ class AiOrchestrator @Inject constructor(
             ?: throw IllegalStateException("请先在「设置 → AI 服务商」填写 API Key")
 
         val sourceText = article.fullTextContent?.takeIf { it.isNotBlank() } ?: article.rawContent
-        val cleanText = fullTextExtractor.extractParagraphs(sourceText).joinToString("\n\n")
+        val cleanText = fullTextExtractor.extractCleanArticleParagraphs(sourceText, article.title)
+            .joinToString("\n\n")
             .ifBlank { article.title }
             .take(12000)
 
@@ -348,8 +433,9 @@ class AiOrchestrator @Inject constructor(
             appendLine("请整合生成今日跨领域头版晨报，务必在每条动态后附上 [[article:ID]] 引用标记：")
             appendLine()
             deduped.forEach { row ->
-                val snippet = fullTextExtractor.extractParagraphs(
-                    row.article.fullTextContent ?: row.article.rawContent
+                val snippet = fullTextExtractor.extractCleanArticleParagraphs(
+                    row.article.fullTextContent ?: row.article.rawContent,
+                    row.article.title
                 ).joinToString(" ").take(260)
                 appendLine(
                     "[ID=${row.article.id} | 来源=${row.feedTitle} | 原分类=${row.categoryName ?: PromptDefaults.UNCATEGORIZED}] " +
@@ -383,12 +469,12 @@ class AiOrchestrator @Inject constructor(
         return entity.copy(id = id)
     }
 
-    private fun deduplicateArticles(rows: List<ArticleWithFeedRow>): List<ArticleWithFeedRow> {
+    internal fun deduplicateArticles(rows: List<ArticleWithFeedRow>): List<ArticleWithFeedRow> {
         val seenUrls = mutableSetOf<String>()
         val seenNormalizedTitles = mutableSetOf<String>()
         val result = mutableListOf<ArticleWithFeedRow>()
         for (row in rows) {
-            val normUrl = row.article.url.trim().lowercase().substringBefore('?')
+            val normUrl = normalizeUrlForDedup(row.article.url)
             val normTitle = row.article.title.lowercase().replace(Regex("[^a-z0-9\\u4e00-\\u9fff]"), "")
             if (seenUrls.add(normUrl) && (normTitle.isBlank() || seenNormalizedTitles.add(normTitle))) {
                 result.add(row)
@@ -415,5 +501,31 @@ class AiOrchestrator @Inject constructor(
                 createdAt = System.currentTimeMillis()
             )
         )
+    }
+
+    companion object {
+        private val TRACKING_PARAMS = setOf(
+            "fbclid", "gclid", "dclid", "msclkid", "spm", "ref",
+            "mc_cid", "mc_eid", "igshid", "yclid", "_hsenc", "_hsmi", "si", "share_token"
+        )
+
+        internal fun normalizeUrlForDedup(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            val parsed = trimmed.toHttpUrlOrNull()
+                ?: return trimmed.lowercase().substringBefore('#')
+            val builder = parsed.newBuilder()
+                .fragment(null)
+                .query(null)
+            val keptParams = mutableListOf<Pair<String, String?>>()
+            for (i in 0 until parsed.querySize) {
+                val name = parsed.queryParameterName(i)
+                val lower = name.lowercase()
+                if (lower.startsWith("utm_") || lower in TRACKING_PARAMS) continue
+                keptParams.add(name to parsed.queryParameterValue(i))
+            }
+            keptParams.sortedWith(compareBy({ it.first }, { it.second.orEmpty() }))
+                .forEach { (k, v) -> builder.addQueryParameter(k, v) }
+            return builder.build().toString().lowercase()
+        }
     }
 }

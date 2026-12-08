@@ -57,7 +57,7 @@ object FolioSeedData {
             name = "Gemini",
             baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai/",
             apiKey = "",
-            modelId = "gemini-3.8-flash",
+            modelId = "gemini-2.5-flash",
             isDefault = true,
             taskRole = TaskRole.ALL.code
         ),
@@ -65,7 +65,7 @@ object FolioSeedData {
             name = "DeepSeek",
             baseUrl = "https://api.deepseek.com",
             apiKey = "",
-            modelId = "deepseek-flash",
+            modelId = "deepseek-chat",
             isDefault = false,
             taskRole = TaskRole.ALL.code
         ),

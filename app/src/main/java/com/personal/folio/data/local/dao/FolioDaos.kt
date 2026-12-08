@@ -132,20 +132,6 @@ interface FeedDao {
 @Dao
 interface ArticleDao {
     @Query("""
-        SELECT a.*,
-            f.title AS feedTitle,
-            f.siteUrl AS feedSiteUrl,
-            f.autoFetchFullText AS feedAutoFetchFullText,
-            f.categoryId AS categoryId,
-            c.name AS categoryName
-        FROM articles a
-        INNER JOIN feeds f ON a.feedId = f.id
-        LEFT JOIN categories c ON f.categoryId = c.id
-        ORDER BY a.publishedAt DESC, a.createdAt DESC
-    """)
-    fun observeAllWithFeed(): Flow<List<ArticleWithFeedRow>>
-
-    @Query("""
         SELECT a.id AS id,
             a.feedId AS feedId,
             a.title AS title,
@@ -178,21 +164,6 @@ interface ArticleDao {
         LIMIT 1
     """)
     fun observeArticleWithFeed(articleId: Long): Flow<ArticleWithFeedRow?>
-
-    @Query("""
-        SELECT a.*,
-            f.title AS feedTitle,
-            f.siteUrl AS feedSiteUrl,
-            f.autoFetchFullText AS feedAutoFetchFullText,
-            f.categoryId AS categoryId,
-            c.name AS categoryName
-        FROM articles a
-        INNER JOIN feeds f ON a.feedId = f.id
-        LEFT JOIN categories c ON f.categoryId = c.id
-        WHERE a.id = :articleId
-        LIMIT 1
-    """)
-    suspend fun getArticleWithFeed(articleId: Long): ArticleWithFeedRow?
 
     @Query("""
         SELECT a.*,
@@ -308,9 +279,6 @@ interface ArticleDao {
 interface DailyBriefingDao {
     @Query("SELECT * FROM daily_briefings ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DailyBriefingEntity>>
-
-    @Query("SELECT * FROM daily_briefings ORDER BY createdAt DESC LIMIT 1")
-    fun observeLatest(): Flow<DailyBriefingEntity?>
 
     @Query("SELECT * FROM daily_briefings ORDER BY createdAt DESC")
     suspend fun getAll(): List<DailyBriefingEntity>

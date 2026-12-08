@@ -1,6 +1,7 @@
 package com.personal.folio.data.rss
 
 import com.personal.folio.data.local.entity.FeedEntity
+import com.personal.folio.data.network.UrlSafetyValidator
 import com.personal.folio.domain.model.OpmlFeedItem
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -13,43 +14,59 @@ import javax.inject.Singleton
 @Singleton
 class OpmlProcessor @Inject constructor() {
 
+    private data class OutlineNode(
+        val element: Element,
+        val currentCategory: String?,
+        val depth: Int
+    )
+
     fun parseOpml(opmlXml: String): List<OpmlFeedItem> {
         val doc = Jsoup.parse(opmlXml, "", Parser.xmlParser())
         val body = doc.selectFirst("opml > body") ?: doc.selectFirst("body") ?: return emptyList()
         val items = mutableListOf<OpmlFeedItem>()
         val seen = mutableSetOf<String>()
 
-        fun traverse(container: Element, currentCategory: String?) {
-            for (child in container.children()) {
-                if (!child.tagName().equals("outline", ignoreCase = true)) continue
-                val xmlUrl = child.attr("xmlUrl").trim().ifBlank { child.attr("xmlurl").trim() }
-                if (xmlUrl.isNotBlank()) {
-                    if (seen.add(xmlUrl)) {
-                        val title = child.attr("title").trim()
-                            .ifBlank { child.attr("text").trim() }
-                            .ifBlank { xmlUrl }
-                        val htmlUrl = child.attr("htmlUrl").trim()
-                            .ifBlank { child.attr("htmlurl").trim() }
-                            .ifBlank { null }
-                        items.add(
-                            OpmlFeedItem(
-                                title = title,
-                                feedUrl = xmlUrl,
-                                siteUrl = htmlUrl,
-                                categoryName = currentCategory
-                            )
-                        )
-                    }
+        val stack = ArrayDeque<OutlineNode>()
+        val topChildren = body.children()
+        for (i in topChildren.indices.reversed()) {
+            stack.addLast(OutlineNode(topChildren[i], currentCategory = null, depth = 1))
+        }
+
+        while (stack.isNotEmpty()) {
+            val (el, currentCategory, depth) = stack.removeLast()
+            if (depth > MAX_OPML_DEPTH) continue
+            if (!el.tagName().equals("outline", ignoreCase = true)) continue
+
+            val xmlUrl = el.attrIgnoreCase("xmlUrl")
+            val labelTitle = el.attrIgnoreCase("title").ifBlank { el.attrIgnoreCase("text") }
+
+            if (xmlUrl.isNotBlank() && UrlSafetyValidator.isSafeHttpUrl(xmlUrl) && seen.add(xmlUrl)) {
+                val rawHtmlUrl = el.attrIgnoreCase("htmlUrl").ifBlank { null }
+                val safeHtmlUrl = rawHtmlUrl?.takeIf { UrlSafetyValidator.isSafeHttpUrl(it) }
+                items.add(
+                    OpmlFeedItem(
+                        title = labelTitle.ifBlank { xmlUrl },
+                        feedUrl = xmlUrl,
+                        siteUrl = safeHtmlUrl,
+                        categoryName = currentCategory
+                    )
+                )
+            }
+
+            // Always traverse child outlines (even when xmlUrl is present), bounded by MAX_OPML_DEPTH
+            val children = el.children()
+            if (children.isNotEmpty() && depth < MAX_OPML_DEPTH) {
+                val nextCategory = if (xmlUrl.isBlank()) {
+                    labelTitle.ifBlank { currentCategory }
                 } else {
-                    val folderName = child.attr("title").trim()
-                        .ifBlank { child.attr("text").trim() }
-                        .ifBlank { currentCategory }
-                    traverse(child, folderName)
+                    currentCategory ?: labelTitle.ifBlank { null }
+                }
+                for (i in children.indices.reversed()) {
+                    stack.addLast(OutlineNode(children[i], currentCategory = nextCategory, depth = depth + 1))
                 }
             }
         }
 
-        traverse(body, null)
         return items
     }
 
@@ -84,10 +101,24 @@ class OpmlProcessor @Inject constructor() {
         return sb.toString()
     }
 
+    private fun Element.attrIgnoreCase(name: String): String {
+        for (attr in attributes()) {
+            if (attr.key.equals(name, ignoreCase = true)) {
+                val value = attr.value.trim()
+                if (value.isNotEmpty()) return value
+            }
+        }
+        return ""
+    }
+
     private fun escapeXml(raw: String): String =
         raw.replace("&", "&amp;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
+
+    companion object {
+        const val MAX_OPML_DEPTH = 32
+    }
 }

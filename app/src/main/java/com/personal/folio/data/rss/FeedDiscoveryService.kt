@@ -1,12 +1,17 @@
 package com.personal.folio.data.rss
 
 import com.personal.folio.data.network.HttpClientSource
+import com.personal.folio.data.network.MAX_RSS_RESPONSE_BYTES
+import com.personal.folio.data.network.UrlSafetyValidator
+import com.personal.folio.data.network.decodeXmlBytes
+import com.personal.folio.data.network.readBoundedBytes
 import com.personal.folio.domain.model.DiscoveredFeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,36 +24,23 @@ class FeedDiscoveryService @Inject constructor(
         clientOverride: OkHttpClient? = null
     ): List<DiscoveredFeed> = withContext(Dispatchers.IO) {
         val normalizedUrl = normalizeUrl(rawInputUrl)
-        val client = clientOverride ?: networkClientProvider.getRssClient()
         val request = Request.Builder()
             .url(normalizedUrl)
             .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8")
             .build()
 
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: java.io.IOException) {
-            val direct = if (clientOverride == null && client.proxy != null && client.proxy != java.net.Proxy.NO_PROXY) {
-                networkClientProvider.getDirectRssClient()
-            } else null
-            if (direct != null && direct !== client) {
-                direct.newCall(request).execute()
-            } else {
-                throw e
-            }
-        }
-
-        response.use { resp ->
+        networkClientProvider.executeRssRequest(request, clientOverride) { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("HTTP ${resp.code}: 无法访问该地址")
             }
-            val finalUrl = resp.request.url.toString()
+            val finalUrl = UrlSafetyValidator.requireSafeHttpUrl(resp.request.url.toString(), "目标地址").toString()
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
-            val body = resp.body?.string().orEmpty()
+            val bytes = resp.body?.readBoundedBytes(MAX_RSS_RESPONSE_BYTES) ?: ByteArray(0)
+            val body = decodeXmlBytes(bytes, resp.body?.contentType()?.charset())
 
             if (looksLikeFeedXml(contentType, body)) {
                 val quickTitle = extractQuickXmlTitle(body) ?: finalUrl
-                return@withContext listOf(
+                return@executeRssRequest listOf(
                     DiscoveredFeed(
                         feedUrl = finalUrl,
                         title = quickTitle,
@@ -59,7 +51,7 @@ class FeedDiscoveryService @Inject constructor(
 
             val discovered = discoverFromHtml(body, finalUrl)
             if (discovered.isNotEmpty()) {
-                return@withContext discovered
+                return@executeRssRequest discovered
             }
 
             throw IllegalStateException("未在该网页中探测到 RSS / Atom 订阅链接")
@@ -83,31 +75,21 @@ class FeedDiscoveryService @Inject constructor(
             if (!isFeedType) continue
 
             val absHref = el.absUrl("href").ifBlank { el.attr("href").trim() }
-            if (absHref.isBlank() || !seenUrls.add(absHref)) continue
+            if (!UrlSafetyValidator.isSafeHttpUrl(absHref) || !seenUrls.add(absHref)) continue
 
             val title = el.attr("title").trim().ifEmpty { pageTitle }
             results.add(
                 DiscoveredFeed(
                     feedUrl = absHref,
                     title = title,
-                    siteUrl = baseUrl
+                    siteUrl = baseUrl.takeIf { UrlSafetyValidator.isSafeHttpUrl(it) }
                 )
             )
         }
         return results
     }
 
-    fun normalizeUrl(input: String): String {
-        val trimmed = input.trim()
-        if (trimmed.isEmpty()) throw IllegalArgumentException("请输入有效的网址")
-        return if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
-    }
+    fun normalizeUrl(input: String): String = UrlSafetyValidator.normalizeUserHttpUrl(input)
 
     private fun looksLikeFeedXml(contentType: String, body: String): Boolean {
         val sample = body.trimStart().take(500).lowercase()
@@ -122,7 +104,7 @@ class FeedDiscoveryService @Inject constructor(
 
     private fun extractQuickXmlTitle(xml: String): String? {
         return runCatching {
-            val doc = Jsoup.parse(xml, "", org.jsoup.parser.Parser.xmlParser())
+            val doc = Jsoup.parse(xml, "", Parser.xmlParser())
             doc.selectFirst("channel > title, feed > title")?.text()?.trim()?.ifBlank { null }
         }.getOrNull()
     }

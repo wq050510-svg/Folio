@@ -2,8 +2,10 @@ package com.personal.folio.worker
 
 import android.content.Context
 import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -11,9 +13,10 @@ import com.personal.folio.data.repository.FolioRepository
 import com.personal.folio.domain.model.BriefingTimeRange
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
-import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,10 +28,15 @@ class FeedRefreshWorker @AssistedInject constructor(
     private val repository: FolioRepository
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
-        return runCatching {
+        return try {
+            repository.ensureNetworkReady()
             repository.syncAllFeeds()
             Result.success()
-        }.getOrElse { Result.retry() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
 }
 
@@ -39,12 +47,18 @@ class DailyBriefingWorker @AssistedInject constructor(
     private val repository: FolioRepository
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
-        return runCatching {
-            repository.purgeExpiredBriefings()
+        return try {
+            repository.ensureNetworkReady()
             repository.syncAllFeeds()
-            repository.generateDailyBriefing(BriefingTimeRange.LAST_24H)
+            val created = repository.generateDailyBriefing(BriefingTimeRange.LAST_24H)
+            // Only purge previous days' briefings after the new briefing succeeds
+            repository.purgeExpiredBriefings(created.dateString)
             Result.success()
-        }.getOrElse { Result.failure() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure()
+        }
     }
 }
 
@@ -52,15 +66,21 @@ class DailyBriefingWorker @AssistedInject constructor(
 class WorkScheduler @Inject constructor(
     private val workManager: WorkManager
 ) {
+    private val connectedNetworkConstraints: Constraints = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .build()
+
     fun scheduleFeedRefresh(enabled: Boolean, intervalHours: Int) {
         if (!enabled) {
             workManager.cancelUniqueWork(WORK_FEED_REFRESH)
             return
         }
         val request = PeriodicWorkRequestBuilder<FeedRefreshWorker>(
-            intervalHours.coerceAtLeast(1).toLong(),
+            intervalHours.coerceIn(1, 24).toLong(),
             TimeUnit.HOURS
-        ).build()
+        )
+            .setConstraints(connectedNetworkConstraints)
+            .build()
         workManager.enqueueUniquePeriodicWork(
             WORK_FEED_REFRESH,
             ExistingPeriodicWorkPolicy.UPDATE,
@@ -73,7 +93,7 @@ class WorkScheduler @Inject constructor(
             workManager.cancelUniqueWork(WORK_DAILY_BRIEFING)
             return
         }
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
         var target = now.with(LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
         if (!target.isAfter(now)) {
             target = target.plusDays(1)
@@ -81,6 +101,7 @@ class WorkScheduler @Inject constructor(
         val initialDelayMinutes = Duration.between(now, target).toMinutes().coerceAtLeast(1)
         val request = PeriodicWorkRequestBuilder<DailyBriefingWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(initialDelayMinutes, TimeUnit.MINUTES)
+            .setConstraints(connectedNetworkConstraints)
             .build()
         workManager.enqueueUniquePeriodicWork(
             WORK_DAILY_BRIEFING,

@@ -6,12 +6,17 @@ import com.personal.folio.domain.model.BriefingItem
 import com.personal.folio.domain.model.BriefingSection
 import com.personal.folio.domain.model.ParsedBriefing
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlin.math.ceil
+
+private val lenientJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
 
 object LanguageDetector {
     fun isPrimarilyChinese(text: String): Boolean {
@@ -19,8 +24,19 @@ object LanguageDetector {
         var cjkCount = 0
         var latinCount = 0
         for (ch in text) {
+            val code = ch.code
+            // Japanese Kana or Korean Hangul indicate non-Chinese text even if Hanzi/Kanji/Hanja appear
+            if (code in 0x3040..0x309F || // Hiragana
+                code in 0x30A0..0x30FF || // Katakana
+                code in 0xFF66..0xFF9F || // Halfwidth Katakana
+                code in 0xAC00..0xD7AF || // Hangul Syllables
+                code in 0x1100..0x11FF || // Hangul Jamo
+                code in 0x3130..0x318F    // Hangul Compatibility Jamo
+            ) {
+                return false
+            }
             when {
-                ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF -> cjkCount++
+                code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF -> cjkCount++
                 ch in 'a'..'z' || ch in 'A'..'Z' -> latinCount++
             }
         }
@@ -32,8 +48,6 @@ object LanguageDetector {
 }
 
 object ClassificationParser {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-
     fun parseCategoryName(rawResponse: String, allowedCategories: List<String>): String? {
         if (rawResponse.isBlank() || allowedCategories.isEmpty()) return null
         val cleaned = stripMarkdownFences(rawResponse)
@@ -41,9 +55,11 @@ object ClassificationParser {
         // Extract JSON object substring if surrounded by extra text
         val jsonSnippet = extractJsonObjectSnippet(cleaned) ?: cleaned
         val extractedName = runCatching {
-            val obj = json.parseToJsonElement(jsonSnippet).jsonObject
-            obj["category"]?.jsonPrimitive?.contentOrNull?.trim()
+            val obj = lenientJson.parseToJsonElement(jsonSnippet) as? JsonObject ?: return null
+            (obj["category"] as? JsonPrimitive)?.contentOrNull?.trim()
         }.getOrNull() ?: return null
+
+        if (extractedName.isBlank()) return null
 
         // Exact match first
         allowedCategories.firstOrNull { it.equals(extractedName, ignoreCase = true) }?.let { return it }
@@ -70,10 +86,10 @@ object ClassificationParser {
 }
 
 object StreamingParagraphParser {
-    private val markerRegex = Regex("\\[\\[P(\\d+)\\]\\]")
+    private val markerRegex = Regex("\\[\\[\\s*P\\s*(\\d+)\\s*\\]\\]", RegexOption.IGNORE_CASE)
 
     fun parse(accumulatedText: String, expectedCount: Int): Map<Int, String> {
-        if (accumulatedText.isBlank()) return emptyMap()
+        if (accumulatedText.isBlank() || expectedCount <= 0) return emptyMap()
         val matches = markerRegex.findAll(accumulatedText).toList()
         if (matches.isNotEmpty()) {
             val result = linkedMapOf<Int, String>()
@@ -101,8 +117,6 @@ object StreamingParagraphParser {
 }
 
 object TitleBatchParser {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-
     fun parse(rawResponse: String): Map<Long, String> {
         val cleaned = ClassificationParser.stripMarkdownFences(rawResponse)
         val result = mutableMapOf<Long, String>()
@@ -112,13 +126,13 @@ object TitleBatchParser {
             val startArr = cleaned.indexOf('[')
             val endArr = cleaned.lastIndexOf(']')
             if (startArr != -1 && endArr > startArr) {
-                val arr = json.parseToJsonElement(cleaned.substring(startArr, endArr + 1)).jsonArray
-                arr.forEach { el ->
-                    val obj = el.jsonObject
-                    val id = obj["id"]?.jsonPrimitive?.longOrNull
-                        ?: obj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                    val title = obj["translated"]?.jsonPrimitive?.contentOrNull
-                        ?: obj["title"]?.jsonPrimitive?.contentOrNull
+                val arr = lenientJson.parseToJsonElement(cleaned.substring(startArr, endArr + 1)) as? JsonArray
+                arr?.forEach { el ->
+                    val obj = el as? JsonObject ?: return@forEach
+                    val idPrim = obj["id"] as? JsonPrimitive
+                    val id = idPrim?.longOrNull ?: idPrim?.contentOrNull?.toLongOrNull()
+                    val title = (obj["translated"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["title"] as? JsonPrimitive)?.contentOrNull
                     if (id != null && !title.isNullOrBlank()) {
                         result[id] = title.trim()
                     }
@@ -130,13 +144,13 @@ object TitleBatchParser {
         // Support JSON object map: {"1": "译文", "2": "译文"} or {"items": [...]}
         runCatching {
             val snippet = ClassificationParser.extractJsonObjectSnippet(cleaned) ?: cleaned
-            val obj = json.parseToJsonElement(snippet).jsonObject
-            obj["items"]?.jsonArray?.forEach { el ->
-                val itemObj = el.jsonObject
-                val id = itemObj["id"]?.jsonPrimitive?.longOrNull
-                    ?: itemObj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                val title = itemObj["translated"]?.jsonPrimitive?.contentOrNull
-                    ?: itemObj["title"]?.jsonPrimitive?.contentOrNull
+            val obj = lenientJson.parseToJsonElement(snippet) as? JsonObject ?: return@runCatching
+            (obj["items"] as? JsonArray)?.forEach { el ->
+                val itemObj = el as? JsonObject ?: return@forEach
+                val idPrim = itemObj["id"] as? JsonPrimitive
+                val id = idPrim?.longOrNull ?: idPrim?.contentOrNull?.toLongOrNull()
+                val title = (itemObj["translated"] as? JsonPrimitive)?.contentOrNull
+                    ?: (itemObj["title"] as? JsonPrimitive)?.contentOrNull
                 if (id != null && !title.isNullOrBlank()) {
                     result[id] = title.trim()
                 }
@@ -144,7 +158,7 @@ object TitleBatchParser {
             if (result.isEmpty()) {
                 obj.forEach { (k, v) ->
                     val id = k.toLongOrNull()
-                    val title = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull()
+                    val title = (v as? JsonPrimitive)?.contentOrNull
                     if (id != null && !title.isNullOrBlank()) {
                         result[id] = title.trim()
                     }
@@ -156,13 +170,11 @@ object TitleBatchParser {
 }
 
 object ArticleSummaryParser {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-
     fun parse(rawResponse: String): ArticleSummary {
         val cleaned = ClassificationParser.stripMarkdownFences(rawResponse)
         val snippet = ClassificationParser.extractJsonObjectSnippet(cleaned) ?: cleaned
         val parsed = runCatching {
-            json.decodeFromString<ArticleSummary>(snippet)
+            lenientJson.decodeFromString<ArticleSummary>(snippet)
         }.getOrNull()
 
         if (parsed != null && parsed.oneLineTakeaway.isNotBlank()) {
@@ -191,6 +203,9 @@ object ArticleSummaryParser {
 
 object BriefingCitationParser {
     private val citationRegex = Regex("\\[\\[article:(\\d+)\\]\\]")
+    private val horizontalRuleRegex = Regex("^([-*_]\\s*){3,}$")
+    private val numberedPrefixRegex = Regex("^\\d+[.、)]\\s+")
+    private val boldHeadlineRegex = Regex("^\\*\\*(.+?)\\*\\*\\s*[：:–-]?\\s*(.*)$")
 
     fun extractReferencedIds(markdown: String): List<Long> =
         citationRegex.findAll(markdown)
@@ -216,6 +231,7 @@ object BriefingCitationParser {
         for (rawLine in lines) {
             val line = rawLine.trim()
             if (line.isBlank()) continue
+            if (horizontalRuleRegex.matches(line)) continue
             if (line.startsWith("#")) {
                 flushSection()
                 currentTitle = line.trimStart('#').trim().ifBlank { "焦点要闻" }
@@ -235,14 +251,28 @@ object BriefingCitationParser {
             }
 
             val withoutMarkers = citationRegex.replace(line, "")
+                .trim()
                 .removePrefix("- ")
                 .removePrefix("* ")
                 .removePrefix("• ")
+                .replace(numberedPrefixRegex, "")
                 .trim()
-            if (withoutMarkers.isBlank()) continue
+
+            // Attach trailing standalone [[article:ID]] lines to the previous item
+            if (withoutMarkers.isBlank()) {
+                if (itemCitations.isNotEmpty() && currentItems.isNotEmpty()) {
+                    val last = currentItems.last()
+                    val existingIds = last.citations.map { it.articleId }.toMutableSet()
+                    val extra = itemCitations.filter { existingIds.add(it.articleId) }
+                    if (extra.isNotEmpty()) {
+                        currentItems[currentItems.lastIndex] = last.copy(citations = last.citations + extra)
+                    }
+                }
+                continue
+            }
 
             // Extract **Headline**：body or **Headline**: body
-            val boldMatch = Regex("^\\*\\*(.+?)\\*\\*\\s*[：:–-]?\\s*(.*)$").find(withoutMarkers)
+            val boldMatch = boldHeadlineRegex.find(withoutMarkers)
             val (headline, body) = if (boldMatch != null) {
                 boldMatch.groupValues[1].trim() to boldMatch.groupValues[2].trim()
             } else {

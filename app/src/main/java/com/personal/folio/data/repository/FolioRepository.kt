@@ -2,6 +2,7 @@ package com.personal.folio.data.repository
 
 import androidx.room.withTransaction
 import com.personal.folio.data.ai.AiOrchestrator
+import com.personal.folio.data.ai.ClassifyAllResult
 import com.personal.folio.data.ai.OpenAiClient
 import com.personal.folio.data.ai.TitleTranslationItem
 import com.personal.folio.data.ai.TranslationStreamState
@@ -34,22 +35,26 @@ import com.personal.folio.domain.model.SyncResult
 import com.personal.folio.domain.model.ThemeMode
 import com.personal.folio.domain.model.TokenUsageSummary
 import com.personal.folio.domain.model.UserPreferences
+import com.personal.folio.worker.WorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.Collections
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,6 +67,11 @@ data class FolioBackupPayload(
     val darkThemeChoice: String = ThemeMode.CHARCOAL_DUSK.name,
     val fontSizeSp: Float = 16.5f,
     val proxySettings: ProxySettings = ProxySettings(),
+    val autoRefreshEnabled: Boolean = false,
+    val autoRefreshIntervalHours: Int = 4,
+    val dailyBriefingScheduleEnabled: Boolean = false,
+    val dailyBriefingHour: Int = 7,
+    val dailyBriefingMinute: Int = 30,
     val classifyPrompt: String = PromptDefaults.CLASSIFY_FEED,
     val translatePrompt: String = PromptDefaults.TRANSLATE_ARTICLE,
     val summaryPrompt: String = PromptDefaults.SUMMARIZE_ARTICLE,
@@ -86,6 +96,7 @@ class FolioRepository @Inject constructor(
     private val aiOrchestrator: AiOrchestrator,
     private val networkClientProvider: NetworkClientProvider,
     private val cookieJar: PersistentWebCookieJar,
+    private val workScheduler: WorkScheduler,
     private val json: Json
 ) {
     private val categoryDao get() = database.categoryDao()
@@ -95,10 +106,12 @@ class FolioRepository @Inject constructor(
     private val aiProviderDao get() = database.aiProviderDao()
     private val tokenUsageDao get() = database.tokenUsageDao()
 
+    private val seedMutex = Mutex()
+    private val prettyJson = Json(json) { prettyPrint = true }
+
     val preferencesFlow: Flow<UserPreferences> = preferencesRepository.preferencesFlow
     val categoriesFlow: Flow<List<CategoryEntity>> = categoryDao.observeAll()
     val feedsWithUnreadFlow: Flow<List<FeedWithUnreadCountRow>> = feedDao.observeFeedsWithUnreadCount()
-    val articlesWithFeedFlow: Flow<List<ArticleWithFeedRow>> = articleDao.observeAllWithFeed()
     val feedArticlesFlow: Flow<List<FeedArticleRow>> = articleDao.observeFeedArticles()
     val briefingsFlow: Flow<List<DailyBriefingEntity>> = dailyBriefingDao.observeAll()
     val aiProvidersFlow: Flow<List<AiProviderEntity>> = aiProviderDao.observeAll()
@@ -115,23 +128,28 @@ class FolioRepository @Inject constructor(
     }
 
     suspend fun ensureSeeded() {
-        if (categoryDao.getAll().isEmpty()) {
-            FolioSeedData.defaultCategories().forEach { categoryDao.insert(it) }
+        seedMutex.withLock {
+            if (categoryDao.getAll().isEmpty()) {
+                FolioSeedData.defaultCategories().forEach { categoryDao.insert(it) }
+            }
+            if (aiProviderDao.getAll().isEmpty()) {
+                FolioSeedData.defaultAiProviders().forEach { aiProviderDao.insert(it) }
+            }
         }
-        if (aiProviderDao.getAll().isEmpty()) {
-            FolioSeedData.defaultAiProviders().forEach { aiProviderDao.insert(it) }
-        }
+    }
+
+    suspend fun ensureNetworkReady() {
+        networkClientProvider.awaitInitialized()
     }
 
     fun observeArticleWithFeed(articleId: Long): Flow<ArticleWithFeedRow?> =
         articleDao.observeArticleWithFeed(articleId)
 
-    suspend fun getArticleWithFeed(articleId: Long): ArticleWithFeedRow? =
-        articleDao.getArticleWithFeed(articleId)
-
     suspend fun getArticleSourceMap(articleIds: List<Long>): Map<Long, String> {
         if (articleIds.isEmpty()) return emptyMap()
-        return articleDao.getArticlesWithFeedByIds(articleIds)
+        return articleIds.distinct()
+            .chunked(500)
+            .flatMap { chunk -> articleDao.getArticlesWithFeedByIds(chunk) }
             .associate { it.article.id to it.feedTitle }
     }
 
@@ -139,20 +157,43 @@ class FolioRepository @Inject constructor(
     suspend fun createCategory(name: String): Long {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "分类名称不能为空" }
+        val existingByName = categoryDao.getByName(trimmed)
+        if (existingByName != null) {
+            throw IllegalArgumentException("分类「$trimmed」已存在")
+        }
         val existing = categoryDao.getAll()
         val maxOrder = existing.maxOfOrNull { it.sortOrder } ?: 0
-        return categoryDao.insert(
+        val insertedId = categoryDao.insert(
             CategoryEntity(name = trimmed, sortOrder = maxOrder + 1, isSystemDefault = false)
         )
+        if (insertedId != -1L) return insertedId
+        return categoryDao.getByName(trimmed)?.id
+            ?: throw IllegalStateException("创建分类「$trimmed」失败")
+    }
+
+    private suspend fun getOrCreateCategoryId(name: String): Long? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        categoryDao.getByName(trimmed)?.let { return it.id }
+        val existing = categoryDao.getAll()
+        val maxOrder = existing.maxOfOrNull { it.sortOrder } ?: 0
+        val insertedId = categoryDao.insert(
+            CategoryEntity(name = trimmed, sortOrder = maxOrder + 1, isSystemDefault = false)
+        )
+        return if (insertedId != -1L) insertedId else categoryDao.getByName(trimmed)?.id
     }
 
     suspend fun renameCategory(category: CategoryEntity, newName: String) {
+        require(category.name != PromptDefaults.UNCATEGORIZED) { "默认「未分类」不可重命名" }
         val trimmed = newName.trim()
         require(trimmed.isNotEmpty()) { "分类名称不能为空" }
+        val conflict = categoryDao.getByName(trimmed)
+        require(conflict == null || conflict.id == category.id) { "分类「$trimmed」已存在" }
         categoryDao.update(category.copy(name = trimmed))
     }
 
     suspend fun deleteCategory(category: CategoryEntity) {
+        require(category.name != PromptDefaults.UNCATEGORIZED) { "默认「未分类」不可删除" }
         categoryDao.delete(category)
     }
 
@@ -189,6 +230,7 @@ class FolioRepository @Inject constructor(
             categoryDao.getByName(PromptDefaults.UNCATEGORIZED)?.id
         }
 
+        val now = System.currentTimeMillis()
         val feedEntity = FeedEntity(
             title = channel.title.ifBlank { discovered.title },
             feedUrl = discovered.feedUrl,
@@ -198,25 +240,20 @@ class FolioRepository @Inject constructor(
             categoryId = resolvedCategoryId,
             etag = outcome.etag,
             lastModified = outcome.lastModified,
-            lastSyncedAt = System.currentTimeMillis(),
+            lastSyncedAt = now,
             lastError = null
         )
-        val feedId = feedDao.insert(feedEntity)
-        val savedFeed = feedEntity.copy(id = feedId)
+        val insertedId = feedDao.insert(feedEntity)
+        val feedId = if (insertedId != -1L) {
+            insertedId
+        } else {
+            feedDao.getByUrl(discovered.feedUrl)?.id
+                ?: throw IllegalStateException("保存订阅源失败")
+        }
+        val savedFeed = feedDao.getById(feedId) ?: feedEntity.copy(id = feedId)
 
         if (channel.articles.isNotEmpty()) {
-            val entities = channel.articles.map { parsed ->
-                ArticleEntity(
-                    feedId = feedId,
-                    guid = parsed.guid,
-                    title = parsed.title,
-                    url = parsed.url,
-                    author = parsed.author,
-                    publishedAt = parsed.publishedAt,
-                    rawContent = parsed.rawContent,
-                    createdAt = System.currentTimeMillis()
-                )
-            }
+            val entities = channel.articles.map { it.toEntity(feedId = feedId, createdAt = now) }
             articleDao.insertAllIgnore(entities)
         }
         return savedFeed
@@ -234,6 +271,7 @@ class FolioRepository @Inject constructor(
 
     private suspend fun syncFeeds(feeds: List<FeedEntity>): SyncResult = coroutineScope {
         if (feeds.isEmpty()) return@coroutineScope SyncResult(0, 0, 0)
+        networkClientProvider.awaitInitialized()
         val syncedCount = AtomicInteger(0)
         val newArticlesCount = AtomicInteger(0)
         val skippedCount = AtomicInteger(0)
@@ -256,29 +294,23 @@ class FolioRepository @Inject constructor(
                                 )
                             }
                             is FeedFetchOutcome.Success -> {
+                                val now = System.currentTimeMillis()
                                 syncedCount.incrementAndGet()
                                 feedDao.updateSyncSuccess(
                                     feedId = feed.id,
                                     etag = outcome.etag,
                                     lastModified = outcome.lastModified,
-                                    syncedAt = System.currentTimeMillis()
+                                    syncedAt = now
                                 )
-                                val entities = outcome.channel.articles.map { parsed ->
-                                    ArticleEntity(
-                                        feedId = feed.id,
-                                        guid = parsed.guid,
-                                        title = parsed.title,
-                                        url = parsed.url,
-                                        author = parsed.author,
-                                        publishedAt = parsed.publishedAt,
-                                        rawContent = parsed.rawContent,
-                                        createdAt = System.currentTimeMillis()
-                                    )
+                                val entities = outcome.channel.articles.map {
+                                    it.toEntity(feedId = feed.id, createdAt = now)
                                 }
                                 val inserted = articleDao.insertAllIgnore(entities)
                                 newArticlesCount.addAndGet(inserted.count { it != -1L })
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         val msg = e.message ?: "同步失败"
                         feedDao.updateSyncError(feed.id, msg, System.currentTimeMillis())
@@ -316,8 +348,7 @@ class FolioRepository @Inject constructor(
         for (item in parsedItems) {
             if (feedDao.getByUrl(item.feedUrl) != null) continue
             val catId = if (!item.categoryName.isNullOrBlank()) {
-                val existing = categoryDao.getByName(item.categoryName)
-                existing?.id ?: createCategory(item.categoryName)
+                getOrCreateCategoryId(item.categoryName) ?: uncategorizedId
             } else {
                 uncategorizedId
             }
@@ -350,11 +381,6 @@ class FolioRepository @Inject constructor(
 
     suspend fun setArticleStarred(articleId: Long, isStarred: Boolean) =
         articleDao.setStarred(articleId, isStarred)
-
-    suspend fun markAllRead(categoryId: Long? = null) {
-        if (categoryId == null) articleDao.markAllRead()
-        else articleDao.markCategoryRead(categoryId)
-    }
 
     suspend fun markAllReadReturningIds(
         categoryId: Long? = null,
@@ -395,12 +421,20 @@ class FolioRepository @Inject constructor(
         if (content.isBlank()) {
             throw IllegalStateException("未能从该网页提取到有效正文")
         }
-        articleDao.updateFullText(articleId, content)
+        val previousEffective = article.fullTextContent?.takeIf { it.isNotBlank() } ?: article.rawContent
+        val materiallyChanged = previousEffective.trim() != content.trim()
+        database.withTransaction {
+            articleDao.updateFullText(articleId, content)
+            if (materiallyChanged) {
+                articleDao.updateTranslatedParagraphs(articleId, null)
+                articleDao.updateAiSummary(articleId, null)
+            }
+        }
         return content
     }
 
-    fun extractParagraphs(content: String): List<String> =
-        fullTextExtractor.extractParagraphs(content)
+    fun extractCleanArticleParagraphs(content: String, articleTitle: String? = null): List<String> =
+        fullTextExtractor.extractCleanArticleParagraphs(content, articleTitle)
 
     fun isLikelyTruncatedTeaser(rawContent: String): Boolean =
         fullTextExtractor.isLikelyTruncatedTeaser(rawContent)
@@ -409,10 +443,7 @@ class FolioRepository @Inject constructor(
         cookieJar.syncFromWebViewCookieManager(url)
 
     // --- AI Actions (100% Manual / User Triggered) ---
-    suspend fun classifyAllFeedsWithAi(): Int = aiOrchestrator.classifyAllFeedsWithAi()
-
-    suspend fun translateTitlesBatch(articles: List<ArticleEntity>): Int =
-        aiOrchestrator.translateTitlesBatch(articles)
+    suspend fun classifyAllFeedsWithAi(): ClassifyAllResult = aiOrchestrator.classifyAllFeedsWithAi()
 
     suspend fun translateFeedTitlesBatch(articles: List<FeedArticleRow>): Int =
         aiOrchestrator.translateTitleItems(
@@ -441,11 +472,11 @@ class FolioRepository @Inject constructor(
     suspend fun clearAllBriefings() = dailyBriefingDao.deleteAll()
 
     // --- AI Provider Config ---
-    suspend fun saveAiProvider(provider: AiProviderEntity): Long {
+    suspend fun saveAiProvider(provider: AiProviderEntity): Long = database.withTransaction {
         if (provider.isDefault) {
             aiProviderDao.clearDefault()
         }
-        return if (provider.id == 0L) {
+        if (provider.id == 0L) {
             aiProviderDao.insert(provider)
         } else {
             aiProviderDao.update(provider)
@@ -453,7 +484,7 @@ class FolioRepository @Inject constructor(
         }
     }
 
-    suspend fun setDefaultAiProvider(id: Long) {
+    suspend fun setDefaultAiProvider(id: Long) = database.withTransaction {
         aiProviderDao.clearDefault()
         aiProviderDao.setDefault(id)
     }
@@ -475,8 +506,13 @@ class FolioRepository @Inject constructor(
     suspend fun setFontSizeSp(sizeSp: Float) = preferencesRepository.setFontSizeSp(sizeSp)
 
     suspend fun updateProxySettings(settings: ProxySettings) {
-        preferencesRepository.updateProxySettings(settings)
-        networkClientProvider.applyProxySettings(settings)
+        networkClientProvider.awaitInitialized()
+        val normalized = settings.copy(
+            host = settings.host.trim().ifBlank { "127.0.0.1" },
+            port = settings.port.coerceIn(1, 65535)
+        )
+        preferencesRepository.updateProxySettings(normalized)
+        networkClientProvider.applyProxySettings(normalized)
     }
 
     suspend fun updatePrompts(config: PromptConfig) = preferencesRepository.updatePrompts(config)
@@ -491,18 +527,8 @@ class FolioRepository @Inject constructor(
     // --- Local Full JSON Backup & Restore ---
     suspend fun exportFullBackupJson(): String = withContext(Dispatchers.IO) {
         val prefs = preferencesRepository.getPreferences()
-        val payload = FolioBackupPayload(
-            schemaVersion = 1,
-            exportedAt = System.currentTimeMillis(),
-            themeMode = prefs.themeMode.name,
-            followSystemDarkMode = prefs.followSystemDarkMode,
-            darkThemeChoice = prefs.darkThemeChoice.name,
-            fontSizeSp = prefs.fontSizeSp,
-            proxySettings = prefs.proxySettings,
-            classifyPrompt = prefs.prompts.classifyPrompt,
-            translatePrompt = prefs.prompts.translatePrompt,
-            summaryPrompt = prefs.prompts.summaryPrompt,
-            briefingPrompt = prefs.prompts.briefingPrompt,
+        val payload = buildBackupPayload(
+            prefs = prefs,
             categories = categoryDao.getAll(),
             feeds = feedDao.getAll(),
             articles = articleDao.getAll(),
@@ -510,19 +536,14 @@ class FolioRepository @Inject constructor(
             aiProviders = aiProviderDao.getAll(),
             tokenUsages = tokenUsageDao.getAll()
         )
-        json.encodeToString(payload)
+        prettyJson.encodeToString(payload)
     }
 
     suspend fun restoreFromBackupJson(backupJson: String) = withContext(Dispatchers.IO) {
+        networkClientProvider.awaitInitialized()
         val payload = json.decodeFromString<FolioBackupPayload>(backupJson)
         database.withTransaction {
-            articleDao.deleteAll()
-            feedDao.deleteAll()
-            categoryDao.deleteAll()
-            dailyBriefingDao.deleteAll()
-            aiProviderDao.deleteAll()
-            tokenUsageDao.deleteAll()
-
+            clearAllTables()
             if (payload.categories.isNotEmpty()) categoryDao.insertAllReplace(payload.categories)
             if (payload.feeds.isNotEmpty()) feedDao.insertAllReplace(payload.feeds)
             if (payload.articles.isNotEmpty()) articleDao.insertAllReplace(payload.articles)
@@ -530,39 +551,103 @@ class FolioRepository @Inject constructor(
             if (payload.aiProviders.isNotEmpty()) aiProviderDao.insertAllReplace(payload.aiProviders)
             if (payload.tokenUsages.isNotEmpty()) tokenUsageDao.insertAllReplace(payload.tokenUsages)
         }
+        val safeProxy = payload.proxySettings.copy(
+            host = payload.proxySettings.host.trim().ifBlank { "127.0.0.1" },
+            port = payload.proxySettings.port.coerceIn(1, 65535)
+        )
         val restoredPrefs = UserPreferences(
             themeMode = ThemeMode.entries.firstOrNull { it.name == payload.themeMode } ?: ThemeMode.DAYLIGHT_PAPER,
             followSystemDarkMode = payload.followSystemDarkMode,
             darkThemeChoice = ThemeMode.entries.firstOrNull {
                 it.name == payload.darkThemeChoice && it != ThemeMode.DAYLIGHT_PAPER
             } ?: ThemeMode.CHARCOAL_DUSK,
-            fontSizeSp = payload.fontSizeSp,
-            proxySettings = payload.proxySettings,
+            fontSizeSp = payload.fontSizeSp.coerceIn(13.5f, 22.0f),
+            proxySettings = safeProxy,
             prompts = PromptConfig(
                 classifyPrompt = payload.classifyPrompt,
                 translatePrompt = payload.translatePrompt,
                 summaryPrompt = payload.summaryPrompt,
                 briefingPrompt = payload.briefingPrompt
-            )
+            ),
+            autoRefreshEnabled = payload.autoRefreshEnabled,
+            autoRefreshIntervalHours = payload.autoRefreshIntervalHours.coerceIn(1, 24),
+            dailyBriefingScheduleEnabled = payload.dailyBriefingScheduleEnabled,
+            dailyBriefingHour = payload.dailyBriefingHour.coerceIn(0, 23),
+            dailyBriefingMinute = payload.dailyBriefingMinute.coerceIn(0, 59)
         )
         preferencesRepository.restoreFromBackup(restoredPrefs)
-        networkClientProvider.applyProxySettings(payload.proxySettings)
+        networkClientProvider.applyProxySettings(safeProxy)
+        workScheduler.scheduleFeedRefresh(
+            enabled = restoredPrefs.autoRefreshEnabled,
+            intervalHours = restoredPrefs.autoRefreshIntervalHours
+        )
+        workScheduler.scheduleDailyBriefing(
+            enabled = restoredPrefs.dailyBriefingScheduleEnabled,
+            hour = restoredPrefs.dailyBriefingHour,
+            minute = restoredPrefs.dailyBriefingMinute
+        )
         ensureSeeded()
     }
 
     suspend fun resetToCleanState() = withContext(Dispatchers.IO) {
+        networkClientProvider.awaitInitialized()
         database.withTransaction {
-            articleDao.deleteAll()
-            feedDao.deleteAll()
-            categoryDao.deleteAll()
-            dailyBriefingDao.deleteAll()
-            aiProviderDao.deleteAll()
-            tokenUsageDao.deleteAll()
+            clearAllTables()
         }
         preferencesRepository.resetAllToCleanDefaults()
         cookieJar.clearAll()
         networkClientProvider.applyProxySettings(ProxySettings())
         networkClientProvider.resetRequestCounters()
+        workScheduler.scheduleFeedRefresh(enabled = false, intervalHours = 4)
+        workScheduler.scheduleDailyBriefing(enabled = false, hour = 7, minute = 30)
         ensureSeeded()
+    }
+
+    private suspend fun clearAllTables() {
+        articleDao.deleteAll()
+        feedDao.deleteAll()
+        categoryDao.deleteAll()
+        dailyBriefingDao.deleteAll()
+        aiProviderDao.deleteAll()
+        tokenUsageDao.deleteAll()
+    }
+
+    companion object {
+        /**
+         * Builds the backup payload with API keys redacted to "" so plaintext secrets are never written
+         * to external backup JSON files.
+         */
+        internal fun buildBackupPayload(
+            prefs: UserPreferences,
+            categories: List<CategoryEntity>,
+            feeds: List<FeedEntity>,
+            articles: List<ArticleEntity>,
+            dailyBriefings: List<DailyBriefingEntity>,
+            aiProviders: List<AiProviderEntity>,
+            tokenUsages: List<TokenUsageEntity>
+        ): FolioBackupPayload = FolioBackupPayload(
+            schemaVersion = 1,
+            exportedAt = System.currentTimeMillis(),
+            themeMode = prefs.themeMode.name,
+            followSystemDarkMode = prefs.followSystemDarkMode,
+            darkThemeChoice = prefs.darkThemeChoice.name,
+            fontSizeSp = prefs.fontSizeSp,
+            proxySettings = prefs.proxySettings,
+            autoRefreshEnabled = prefs.autoRefreshEnabled,
+            autoRefreshIntervalHours = prefs.autoRefreshIntervalHours,
+            dailyBriefingScheduleEnabled = prefs.dailyBriefingScheduleEnabled,
+            dailyBriefingHour = prefs.dailyBriefingHour,
+            dailyBriefingMinute = prefs.dailyBriefingMinute,
+            classifyPrompt = prefs.prompts.classifyPrompt,
+            translatePrompt = prefs.prompts.translatePrompt,
+            summaryPrompt = prefs.prompts.summaryPrompt,
+            briefingPrompt = prefs.prompts.briefingPrompt,
+            categories = categories,
+            feeds = feeds,
+            articles = articles,
+            dailyBriefings = dailyBriefings,
+            aiProviders = aiProviders.map { it.copy(apiKey = "") },
+            tokenUsages = tokenUsages
+        )
     }
 }
