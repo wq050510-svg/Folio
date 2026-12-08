@@ -7,6 +7,7 @@ import com.personal.folio.data.rss.OpmlProcessor
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,7 +105,75 @@ class ReadabilityAndOpmlTest {
     }
 
     @Test
-    fun extractParagraphs_stripsInlineHtmlTagsAndDetectsTeaser() {
+    fun opmlImport_handlesCaseInsensitiveAttrsMixedChildrenUnsafeUrlsAndDeepNesting() {
+        val deepOpml = buildString {
+            appendLine("""<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><body>""")
+            appendLine("""<outline TEXT="Tech Folder">""")
+            appendLine("""  <outline TITLE="Parent Feed" xmlURL="https://example.org/parent.xml" HTMLURL="https://example.org">""")
+            appendLine("""    <outline TEXT="Child Feed" xmlUrl="https://example.org/child.xml" htmlUrl="javascript:alert(1)" />""")
+            appendLine("""  </outline>""")
+            appendLine("""  <outline text="Bad Scheme" xmlUrl="file:///etc/passwd" />""")
+            appendLine("""</outline>""")
+            // Deeply nested folders (> 32 levels) must not crash with StackOverflowError
+            repeat(45) { i -> append("""<outline text="Level $i">""") }
+            append("""<outline text="Too Deep" xmlUrl="https://example.org/deep.xml" />""")
+            repeat(45) { append("</outline>") }
+            appendLine("</body></opml>")
+        }
+
+        val items = opmlProcessor.parseOpml(deepOpml)
+        assertEquals(2, items.size)
+        assertEquals("Parent Feed", items[0].title)
+        assertEquals("https://example.org/parent.xml", items[0].feedUrl)
+        assertEquals("Tech Folder", items[0].categoryName)
+        assertEquals("https://example.org", items[0].siteUrl)
+
+        // Child of an outline that also had xmlUrl is traversed; unsafe htmlUrl is stripped to null
+        assertEquals("Child Feed", items[1].title)
+        assertEquals("https://example.org/child.xml", items[1].feedUrl)
+        assertEquals("Tech Folder", items[1].categoryName)
+        assertNull(items[1].siteUrl)
+    }
+
+    @Test
+    fun extractParagraphs_preservesGenericsPreNewlinesAndDivOnlyBodies() {
+        // 1. Generic types like List<String> / Map<Int, Any> are NOT stripped as HTML tags
+        val technicalProse = "In Kotlin, List<String> and Map<String, Int> are covariant where declared.\n\nUse Sequence<T> for lazy pipelines."
+        val techParas = extractor.extractParagraphs(technicalProse)
+        assertEquals(2, techParas.size)
+        assertTrue(techParas[0].contains("List<String>"))
+        assertTrue(techParas[0].contains("Map<String, Int>"))
+        assertTrue(techParas[1].contains("Sequence<T>"))
+
+        // 2. <pre> blocks keep internal newlines intact
+        val htmlWithPre = """
+            <p>Sample code below:</p>
+            <pre>fun greet(name: String) {
+    println("Hello, ${'$'}name")
+}</pre>
+        """.trimIndent()
+        val preParas = extractor.extractParagraphs(htmlWithPre)
+        assertEquals(2, preParas.size)
+        assertTrue(preParas[1].contains("\n"))
+        assertTrue(preParas[1].contains("println"))
+
+        // 3. <div>-only HTML body splits into multiple paragraphs
+        val divOnlyHtml = "<div>First div paragraph content.</div><div>Second div paragraph content.</div>"
+        val divParas = extractor.extractParagraphs(divOnlyHtml)
+        assertEquals(2, divParas.size)
+        assertEquals("First div paragraph content.", divParas[0])
+        assertEquals("Second div paragraph content.", divParas[1])
+
+        // 4. Shared extractCleanArticleParagraphs removes duplicate leading title
+        val cleanParas = extractor.extractCleanArticleParagraphs(
+            "<h2>Quantum Milestone</h2><p>Body paragraph one.</p>",
+            articleTitle = "Quantum Milestone"
+        )
+        assertEquals(listOf("Body paragraph one."), cleanParas)
+    }
+
+    @Test
+    fun extractParagraphs_stripsInlineHtmlTagsAndDetectsTeaserAccurately() {
         val sspaiRaw = """Matrix首页推荐Matrix是少数派的写作社区，文章代表作者个人观点 ...<a href="https://sspai.com/post/119669" target="_blank">查看全文</a>"""
         val paras = extractor.extractParagraphs(sspaiRaw)
         assertTrue(paras.isNotEmpty())
@@ -117,6 +186,15 @@ class ReadabilityAndOpmlTest {
         assertFalse(doubanParas.joinToString(" ").contains("<img"))
         assertFalse(doubanParas.joinToString(" ").contains("<a"))
         assertTrue(extractor.isLikelyTruncatedTeaser(doubanRaw))
+
+        // Long full article mentioning "Read more" early in prose is NOT flagged as truncated teaser
+        val longBody = buildString {
+            append("<p>Readers often ask how to Read more efficiently when studying longform essays.</p>")
+            repeat(6) { idx ->
+                append("<p>Section ${idx + 1}: This is a full-length analytical paragraph discussing structural trends in science, engineering, and editorial journalism across global markets without truncation.</p>")
+            }
+        }
+        assertFalse(extractor.isLikelyTruncatedTeaser(longBody))
 
         val qbitaiHiddenHtml = """
             <html><head><title>黎曼猜想升级版被攻破 | 量子位</title></head>

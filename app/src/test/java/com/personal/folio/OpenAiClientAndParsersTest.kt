@@ -6,6 +6,7 @@ import com.personal.folio.data.ai.LanguageDetector
 import com.personal.folio.data.ai.OpenAiClient
 import com.personal.folio.data.ai.SseStreamEvent
 import com.personal.folio.data.ai.StreamingParagraphParser
+import com.personal.folio.data.ai.TitleBatchParser
 import com.personal.folio.data.network.HttpClientSource
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -85,7 +86,126 @@ class OpenAiClientAndParsersTest {
     }
 
     @Test
-    fun classificationParser_strictJsonAndGracefulFallback() {
+    fun streamChatCompletion_handlesJsonNullFieldsSafely() = runTest {
+        val ssePayload = buildString {
+            appendLine("""data: {"id":"cmpl-2","model":"mock-flash","choices":null,"usage":null}""")
+            appendLine()
+            appendLine("""data: {"id":"cmpl-2","model":"mock-flash","choices":[{"delta":null}]}""")
+            appendLine()
+            appendLine("""data: {"id":"cmpl-2","model":"mock-flash","choices":[{"delta":{"content":null}}]}""")
+            appendLine()
+            appendLine("""data: {"id":"cmpl-2","model":"mock-flash","choices":[{"delta":{"content":"[[p 0]] 正常译文"}}],"usage":null}""")
+            appendLine()
+            appendLine("data: [DONE]")
+            appendLine()
+        }
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .setBody(ssePayload)
+        )
+
+        val events = openAiClient.streamChatCompletion(
+            baseUrl = server.url("/v1").toString(),
+            apiKey = "test-key",
+            modelId = "mock-flash",
+            systemPrompt = "Translate",
+            userPrompt = "[[P0]] Hello"
+        ).toList()
+
+        val completed = events.filterIsInstance<SseStreamEvent.Completed>().single()
+        val parsed = StreamingParagraphParser.parse(completed.fullText, expectedCount = 1)
+        assertEquals("正常译文", parsed[0])
+    }
+
+    @Test
+    fun streamChatCompletion_detectsInBandSseErrorAndRejectsEmptyCompletion() = runTest {
+        // 1. In-band SSE error payload throws descriptive error
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .setBody("data: {\"error\":{\"message\":\"Upstream rate limit exceeded\"}}\n\n")
+        )
+        var inBandError: String? = null
+        try {
+            openAiClient.streamChatCompletion(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "test-key",
+                modelId = "mock",
+                systemPrompt = "sys",
+                userPrompt = "user"
+            ).toList()
+        } catch (e: Exception) {
+            inBandError = e.message
+        }
+        assertTrue(inBandError?.contains("Upstream rate limit exceeded") == true)
+
+        // 2. Empty SSE completion throws instead of emitting Completed("")
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .setBody("data: {\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n")
+        )
+        var emptyError: String? = null
+        try {
+            openAiClient.streamChatCompletion(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "test-key",
+                modelId = "mock",
+                systemPrompt = "sys",
+                userPrompt = "user"
+            ).toList()
+        } catch (e: Exception) {
+            emptyError = e.message
+        }
+        assertTrue(emptyError != null)
+    }
+
+    @Test
+    fun chatCompletion_handlesNullChoicesAndRejectsPublicCleartextHttp() = runTest {
+        // Null choices & usage never throw ClassCastException
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("""{"id":"1","model":"mock-m","choices":null,"usage":null}""")
+        )
+        val res = openAiClient.chatCompletion(
+            baseUrl = server.url("/v1").toString(),
+            apiKey = "key",
+            modelId = "mock-m",
+            systemPrompt = "sys",
+            userPrompt = "hi"
+        )
+        assertEquals("", res.content)
+        assertEquals("mock-m", res.modelUsed)
+
+        // Public cleartext HTTP baseUrl must be rejected before making a request
+        var rejectedMessage: String? = null
+        try {
+            openAiClient.buildEndpoint("http://api.openai.com/v1", "chat/completions")
+        } catch (e: IllegalArgumentException) {
+            rejectedMessage = e.message
+        }
+        assertTrue(rejectedMessage?.contains("HTTPS") == true)
+
+        // Local & private LAN HTTP endpoints are permitted for local Ollama / vLLM servers
+        assertEquals(
+            "http://127.0.0.1:11434/v1/chat/completions",
+            openAiClient.buildEndpoint("http://127.0.0.1:11434/v1/", "chat/completions")
+        )
+        assertEquals(
+            "http://192.168.1.20:8000/v1/models",
+            openAiClient.buildEndpoint("http://192.168.1.20:8000/v1", "models")
+        )
+    }
+
+    @Test
+    fun classificationParser_strictJsonBlankGuardAndGracefulFallback() {
         val categories = listOf("科技与 AI", "前沿科学", "政治与国际", "经济与商业", "人文与社会", "综合媒体", "其他")
 
         // Strict JSON
@@ -96,9 +216,40 @@ class OpenAiClientAndParsersTest {
         val fenced = "```json\n{\"category\": \"综合媒体\", \"reason\": \"跨多领域综合报道\"}\n```"
         assertEquals("综合媒体", ClassificationParser.parseCategoryName(fenced, categories))
 
-        // Malformed / hallucinated category falls back cleanly to null (orchestrator assigns 未分类)
+        // Blank category must return null, NEVER match the first category via containment!
+        assertNull(ClassificationParser.parseCategoryName("""{"category": ""}""", categories))
+        assertNull(ClassificationParser.parseCategoryName("""{"category": "   "}""", categories))
+        assertNull(ClassificationParser.parseCategoryName("""{"category": null}""", categories))
+
+        // Malformed / hallucinated category falls back cleanly to null
         assertNull(ClassificationParser.parseCategoryName("not valid json at all", categories))
         assertNull(ClassificationParser.parseCategoryName("""{"category": "不存在的分类"}""", categories))
+    }
+
+    @Test
+    fun streamingParagraphParser_supportsCaseInsensitiveAndSpacedMarkers() {
+        val raw = "[[ p 0 ]] 第一段内容。\n\n[[P1]] 第二段内容。\n\n[[p2]] 第三段内容。"
+        val map = StreamingParagraphParser.parse(raw, expectedCount = 3)
+        assertEquals(3, map.size)
+        assertEquals("第一段内容。", map[0])
+        assertEquals("第二段内容。", map[1])
+        assertEquals("第三段内容。", map[2])
+    }
+
+    @Test
+    fun titleBatchParser_parsesArrayItemsAndMapFormatsSafely() {
+        val arrJson = """[{"id": 10, "translated": "量子计算进展"}, {"id": "11", "title": "全球能源格局"}, null]"""
+        val parsedArr = TitleBatchParser.parse(arrJson)
+        assertEquals("量子计算进展", parsedArr[10L])
+        assertEquals("全球能源格局", parsedArr[11L])
+
+        val itemsJson = """{"items": [{"id": 20, "translated": "端侧推理加速"}]}"""
+        assertEquals("端侧推理加速", TitleBatchParser.parse(itemsJson)[20L])
+
+        val mapJson = """{"30": "深海碳汇观测", "bad": "ignored"}"""
+        val parsedMap = TitleBatchParser.parse(mapJson)
+        assertEquals(1, parsedMap.size)
+        assertEquals("深海碳汇观测", parsedMap[30L])
     }
 
     @Test
@@ -107,10 +258,10 @@ class OpenAiClientAndParsersTest {
             MockResponse()
                 .setResponseCode(200)
                 .addHeader("Content-Type", "application/json")
-                .setBody("""{"data":[{"id":"gemini-3.8-flash"},{"id":"deepseek-flash"}]}""")
+                .setBody("""{"data":[{"id":"gemini-2.5-flash"},{"id":"deepseek-chat"}]}""")
         )
         val models = openAiClient.listModels(server.url("/v1").toString(), "test-key")
-        assertEquals(listOf("deepseek-flash", "gemini-3.8-flash"), models)
+        assertEquals(listOf("deepseek-chat", "gemini-2.5-flash"), models)
 
         // Error response throws informative exception
         server.enqueue(
@@ -135,9 +286,14 @@ class OpenAiClientAndParsersTest {
     }
 
     @Test
-    fun languageDetector_andSummaryParser_behaveAccurately() {
+    fun languageDetector_distinguishesChineseJapaneseKoreanAndEnglish() {
         assertTrue(LanguageDetector.isPrimarilyChinese("深度求索发布新一代推理模型"))
         assertFalse(LanguageDetector.isPrimarilyChinese("European Central Bank Holds Rates Steady Amid Cooling Inflation"))
+        // Japanese containing many Kanji + Hiragana/Katakana must NOT be mistaken for Chinese
+        assertFalse(LanguageDetector.isPrimarilyChinese("日本銀行が金融政策決定会合で利上げを決定"))
+        assertFalse(LanguageDetector.isPrimarilyChinese("AIモデルとテクノロジーの最新動向"))
+        // Korean Hangul (even mixed with Hanja) must NOT be mistaken for Chinese
+        assertFalse(LanguageDetector.isPrimarilyChinese("삼성전자 차세대 반도체 공정 발표"))
 
         val summaryJson = """
             {

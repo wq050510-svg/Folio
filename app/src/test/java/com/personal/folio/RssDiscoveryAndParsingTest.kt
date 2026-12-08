@@ -8,11 +8,14 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.nio.charset.Charset
 
 class RssDiscoveryAndParsingTest {
 
@@ -137,7 +140,68 @@ class RssDiscoveryAndParsingTest {
     }
 
     @Test
-    fun discoverFeedsFromHomepageHtml_findsAlternateRssAndAtomLinks() = runTest {
+    fun parseFeedXml_producesDeterministicDistinctFallbackGuids_andRejectsHtml200() = runTest {
+        val linklessRss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel>
+              <title>Linkless Digest</title>
+              <item><title>First Brief Without Link</title><description>Alpha</description></item>
+              <item><title>Second Brief Without Link</title><description>Beta</description></item>
+            </channel></rss>
+        """.trimIndent()
+
+        val firstRun = rssSyncEngine.parseFeedXml(linklessRss, "https://digest.example.org/rss")
+        val secondRun = rssSyncEngine.parseFeedXml(linklessRss, "https://digest.example.org/rss")
+
+        assertEquals(2, firstRun.articles.size)
+        // Distinct items without guid/link must NOT collide on fallbackUrl
+        assertNotEquals(firstRun.articles[0].guid, firstRun.articles[1].guid)
+        assertNotEquals("https://digest.example.org/rss", firstRun.articles[0].guid)
+        // Re-parsing produces identical deterministic GUIDs (no currentTimeMillis in hash)
+        assertEquals(firstRun.articles[0].guid, secondRun.articles[0].guid)
+        assertEquals(firstRun.articles[1].guid, secondRun.articles[1].guid)
+
+        // HTML-200 error page must throw instead of silently returning 0 articles
+        val htmlChallenge = """<!doctype html><html><body><h1>Just a moment...</h1></body></html>"""
+        var threw = false
+        try {
+            rssSyncEngine.parseFeedXml(htmlChallenge, "https://blocked.example.org/rss")
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue("HTML-200 error page must throw an exception", threw)
+    }
+
+    @Test
+    fun fetchFeed_decodesDeclaredXmlEncodingWhenHttpCharsetMissing() = runTest {
+        val gbkXml = """
+            <?xml version="1.0" encoding="GBK"?>
+            <rss version="2.0"><channel>
+              <title>中文编码测试源</title>
+              <item>
+                <title>汉字解码完全正确</title>
+                <link>https://cn.example.org/post/1</link>
+                <guid>cn-gbk-1</guid>
+                <description>这是一篇使用 GBK 编码发布的中文订阅文章。</description>
+              </item>
+            </channel></rss>
+        """.trimIndent()
+        val gbkBytes = gbkXml.toByteArray(Charset.forName("GBK"))
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/xml")
+                .setBody(Buffer().write(gbkBytes))
+        )
+
+        val outcome = rssSyncEngine.fetchFeed(server.url("/gbk.xml").toString()) as FeedFetchOutcome.Success
+        assertEquals("中文编码测试源", outcome.channel.title)
+        assertEquals("汉字解码完全正确", outcome.channel.articles.first().title)
+    }
+
+    @Test
+    fun discoverFeedsFromHomepageHtml_findsAlternateRssAndAtomLinks_andFiltersUnsafeSchemes() = runTest {
         val html = """
             <!doctype html>
             <html>
@@ -146,6 +210,7 @@ class RssDiscoveryAndParsingTest {
                 <link rel="stylesheet" href="/app.css" />
                 <link rel="alternate" type="application/rss+xml" title="Global Review RSS" href="/feeds/main.rss" />
                 <link rel="alternate" type="application/atom+xml" title="Global Review Atom" href="/feeds/atom.xml" />
+                <link rel="alternate" type="application/rss+xml" title="Bad Scheme" href="javascript:alert(1)" />
               </head>
               <body><h1>Welcome</h1></body>
             </html>
@@ -165,6 +230,15 @@ class RssDiscoveryAndParsingTest {
         assertTrue(discovered[0].feedUrl.endsWith("/feeds/main.rss"))
         assertEquals("Global Review Atom", discovered[1].title)
         assertTrue(discovered[1].feedUrl.endsWith("/feeds/atom.xml"))
+
+        // Unsafe scheme input must be rejected
+        var rejected = false
+        try {
+            discoveryService.normalizeUrl("file:///etc/passwd")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
     }
 
     @Test
