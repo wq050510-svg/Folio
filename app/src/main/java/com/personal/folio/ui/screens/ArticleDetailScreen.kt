@@ -76,10 +76,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.folio.data.network.UrlSafetyValidator
 import com.personal.folio.domain.model.ArticleSummary
 import com.personal.folio.domain.model.ReadingMode
 import com.personal.folio.domain.model.TranslatedParagraph
+import com.personal.folio.ui.components.EditorialEmptyState
 import com.personal.folio.ui.components.EditorialHairline
+import com.personal.folio.ui.components.FeedbackSnackbarEffect
 import com.personal.folio.ui.components.MonospaceMetaTag
 import com.personal.folio.ui.components.estimateReadingMinutes
 import com.personal.folio.ui.components.extractDomain
@@ -132,13 +135,11 @@ fun ArticleDetailScreen(
         }
     }
 
-    LaunchedEffect(state.feedbackMessage) {
-        val msg = state.feedbackMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearFeedback()
-        }
-    }
+    FeedbackSnackbarEffect(
+        message = state.feedbackMessage,
+        snackbarHostState = snackbarHostState,
+        onConsumed = { viewModel.clearFeedback() }
+    )
 
     val row = state.articleRow
     val article = row?.article
@@ -273,8 +274,14 @@ fun ArticleDetailScreen(
                                         text = { Text("在浏览器打开", color = colors.textPrimary) },
                                         onClick = {
                                             showOverflowMenu = false
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                            if (UrlSafetyValidator.isSafeHttpUrl(targetUrl)) {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                                }.onFailure {
+                                                    viewModel.showFeedback("未找到可打开该链接的浏览器")
+                                                }
+                                            } else {
+                                                viewModel.showFeedback("已拦截不安全的链接协议")
                                             }
                                         }
                                     )
@@ -327,7 +334,16 @@ fun ArticleDetailScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp)
+                if (state.isNotFound && !state.isLoading) {
+                    EditorialEmptyState(
+                        title = "文章已不存在",
+                        subtitle = "该文章可能已被删除，或所属订阅源已被移除。",
+                        actionLabel = "返回上一页",
+                        onAction = onBack
+                    )
+                } else {
+                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp)
+                }
             }
             return@Scaffold
         }
@@ -414,8 +430,9 @@ fun ArticleDetailScreen(
                 }
             }
         } else {
-            val allText = state.originalParagraphs.joinToString("\n")
-            val readingMins = estimateReadingMinutes(allText)
+            val readingMins = remember(state.originalParagraphs) {
+                estimateReadingMinutes(state.originalParagraphs.joinToString("\n"))
+            }
 
             SelectionContainer {
                 LazyColumn(
@@ -587,7 +604,8 @@ fun ArticleDetailScreen(
                         itemsIndexed(pairs, key = { _, p -> "bi_${p.index}" }) { _, pair ->
                             BilingualParagraphPair(
                                 pair = pair,
-                                primaryFontSizeSp = bodyFontSize
+                                primaryFontSizeSp = bodyFontSize,
+                                isTranslating = state.isTranslating
                             )
                             Spacer(modifier = Modifier.height(20.dp))
                         }
@@ -600,7 +618,9 @@ fun ArticleDetailScreen(
                             }
                         }
                         itemsIndexed(pairs, key = { _, p -> "zh_${p.index}" }) { _, pair ->
-                            val display = pair.translated.ifBlank { "…" }
+                            val display = pair.translated.ifBlank {
+                                if (state.isTranslating) "…" else pair.original
+                            }
                             SingleLanguageParagraph(
                                 text = display,
                                 fontSizeSp = bodyFontSize,
@@ -852,7 +872,8 @@ private fun SingleLanguageParagraph(
 @Composable
 private fun BilingualParagraphPair(
     pair: TranslatedParagraph,
-    primaryFontSizeSp: Float
+    primaryFontSizeSp: Float,
+    isTranslating: Boolean
 ) {
     val colors = FolioTheme.colors
     Column(
@@ -861,8 +882,9 @@ private fun BilingualParagraphPair(
             .testTag("bilingual_pair_${pair.index}")
     ) {
         // Primary: Chinese translation (16.5sp default, high contrast)
+        val placeholder = if (isTranslating) "译文生成中…" else "暂未生成译文（可在右上角菜单点击「重新翻译」）"
         Text(
-            text = pair.translated.ifBlank { "译文生成中…" },
+            text = pair.translated.ifBlank { placeholder },
             fontFamily = FontFamily.SansSerif,
             fontSize = primaryFontSizeSp.sp,
             lineHeight = (primaryFontSizeSp * 1.72f).sp,
@@ -913,13 +935,19 @@ private fun ArticleWebView(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
-                cm.setAcceptThirdPartyCookies(this, true)
+                cm.setAcceptThirdPartyCookies(this, false)
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgressChanged(newProgress)
@@ -929,7 +957,10 @@ private fun ArticleWebView(
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?
-                    ): Boolean = false
+                    ): Boolean {
+                        val target = request?.url?.toString()
+                        return !UrlSafetyValidator.isSafeHttpUrl(target)
+                    }
 
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         super.onPageFinished(view, loadedUrl)
@@ -940,7 +971,9 @@ private fun ArticleWebView(
                     }
                 }
                 onWebViewReady(this)
-                loadUrl(url)
+                if (UrlSafetyValidator.isSafeHttpUrl(url)) {
+                    loadUrl(url)
+                }
             }
         },
         onRelease = { webView ->

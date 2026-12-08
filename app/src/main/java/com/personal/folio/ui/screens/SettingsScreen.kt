@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,7 +46,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +70,11 @@ import com.personal.folio.domain.model.ProxyProtocol
 import com.personal.folio.domain.model.TaskRole
 import com.personal.folio.domain.model.ThemeMode
 import com.personal.folio.ui.components.EditorialHairline
+import com.personal.folio.ui.components.FeedbackSnackbarEffect
+import com.personal.folio.ui.components.MAX_BACKUP_FILE_BYTES
 import com.personal.folio.ui.components.MonospaceMetaTag
+import com.personal.folio.ui.components.readTextFromUriBounded
+import com.personal.folio.ui.components.writeTextToUri
 import com.personal.folio.ui.theme.FolioTheme
 import com.personal.folio.ui.theme.folioColorsFor
 import com.personal.folio.ui.viewmodel.SettingsViewModel
@@ -100,10 +104,14 @@ fun SettingsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val xml = viewModel.exportOpml()
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(xml) }
-                }.onSuccess { snackbarHostState.showSnackbar("OPML 已导出") }
+                    val xml = viewModel.exportOpml()
+                    writeTextToUri(context.contentResolver, uri, xml)
+                }.onSuccess {
+                    snackbarHostState.showSnackbar("OPML 已导出")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("导出 OPML 失败：${err.message ?: "未知错误"}")
+                }
             }
         }
     }
@@ -113,10 +121,14 @@ fun SettingsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val backupJson = viewModel.exportBackupJson()
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backupJson) }
-                }.onSuccess { snackbarHostState.showSnackbar("本地完整 JSON 备份已保存") }
+                    val backupJson = viewModel.exportBackupJson()
+                    writeTextToUri(context.contentResolver, uri, backupJson)
+                }.onSuccess {
+                    snackbarHostState.showSnackbar("本地完整 JSON 备份已保存（API Key 已自动脱敏）")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("导出备份失败：${err.message ?: "未知错误"}")
+                }
             }
         }
     }
@@ -125,21 +137,27 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.onSuccess { content ->
-                if (!content.isNullOrBlank()) viewModel.restoreBackupJson(content)
+            scope.launch {
+                runCatching {
+                    readTextFromUriBounded(context.contentResolver, uri, MAX_BACKUP_FILE_BYTES)
+                }.onSuccess { content ->
+                    if (content.isNotBlank()) {
+                        viewModel.restoreBackupJson(content)
+                    } else {
+                        snackbarHostState.showSnackbar("所选备份文件为空")
+                    }
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("读取备份文件失败：${err.message ?: "未知错误"}")
+                }
             }
         }
     }
 
-    LaunchedEffect(state.feedbackMessage) {
-        val msg = state.feedbackMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearFeedback()
-        }
-    }
+    FeedbackSnackbarEffect(
+        message = state.feedbackMessage,
+        snackbarHostState = snackbarHostState,
+        onConsumed = { viewModel.clearFeedback() }
+    )
 
     Scaffold(
         containerColor = colors.background,
@@ -505,8 +523,14 @@ fun SettingsScreen(
                                         .weight(1f)
                                         .testTag("proxy_proto_${proto.name}")
                                         .clickable {
+                                            val parsedPort = proxyPort.toIntOrNull()?.coerceIn(1, 65535)
+                                                ?: prefs.proxySettings.port
                                             viewModel.updateProxySettings(
-                                                prefs.proxySettings.copy(protocol = proto)
+                                                prefs.proxySettings.copy(
+                                                    protocol = proto,
+                                                    host = proxyHost.trim().ifBlank { "127.0.0.1" },
+                                                    port = parsedPort
+                                                )
                                             )
                                         },
                                     shape = RoundedCornerShape(4.dp),
@@ -761,6 +785,12 @@ fun SettingsScreen(
                     ) {
                         Text("从本地 JSON 备份恢复", color = colors.accent)
                     }
+                    Text(
+                        text = "安全提示：导出的本地 JSON 备份会自动清空各 AI 服务商的 API Key，防止密钥明文外泄；在新设备恢复后请重新填写 API Key。",
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = colors.textSecondary
+                    )
                 }
                 Spacer(modifier = Modifier.height(28.dp))
             }
@@ -886,6 +916,10 @@ private fun AiProviderEditDialog(
                     label = { Text("API Key") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("input_provider_apikey")
@@ -936,7 +970,7 @@ private fun AiProviderEditDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { onTest(baseUrl, apiKey, modelId) },
-                        enabled = !isTesting && apiKey.isNotBlank() && baseUrl.isNotBlank(),
+                        enabled = !isTesting && apiKey.isNotBlank() && baseUrl.isNotBlank() && modelId.isNotBlank(),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(4.dp)
                     ) {
@@ -961,9 +995,15 @@ private fun AiProviderEditDialog(
                 }
 
                 if (fetchedModels.isNotEmpty()) {
-                    MonospaceMetaTag(text = "CLICK TO SELECT MODEL", color = colors.accent)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        fetchedModels.take(12).forEach { m ->
+                    MonospaceMetaTag(text = "CLICK TO SELECT MODEL (${fetchedModels.size})", color = colors.accent)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        fetchedModels.forEach { m ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -999,6 +1039,7 @@ private fun AiProviderEditDialog(
                         )
                     )
                 },
+                enabled = baseUrl.isNotBlank() && modelId.isNotBlank(),
                 shape = RoundedCornerShape(4.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                 modifier = Modifier.testTag("btn_save_provider")

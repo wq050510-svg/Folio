@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -50,7 +53,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +75,12 @@ import com.personal.folio.data.local.entity.CategoryEntity
 import com.personal.folio.domain.model.PromptDefaults
 import com.personal.folio.ui.components.EditorialEmptyState
 import com.personal.folio.ui.components.EditorialHairline
+import com.personal.folio.ui.components.FeedbackSnackbarEffect
+import com.personal.folio.ui.components.MAX_OPML_FILE_BYTES
 import com.personal.folio.ui.components.MonospaceMetaTag
 import com.personal.folio.ui.components.extractDomain
+import com.personal.folio.ui.components.readTextFromUriBounded
+import com.personal.folio.ui.components.writeTextToUri
 import com.personal.folio.ui.theme.FolioTheme
 import com.personal.folio.ui.viewmodel.SourcesViewModel
 import kotlinx.coroutines.launch
@@ -100,10 +106,18 @@ fun SourcesScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.onSuccess { xml ->
-                if (!xml.isNullOrBlank()) viewModel.importOpmlXml(xml)
+            scope.launch {
+                runCatching {
+                    readTextFromUriBounded(context.contentResolver, uri, MAX_OPML_FILE_BYTES)
+                }.onSuccess { xml ->
+                    if (xml.isNotBlank()) {
+                        viewModel.importOpmlXml(xml)
+                    } else {
+                        snackbarHostState.showSnackbar("所选 OPML 文件为空")
+                    }
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("读取 OPML 文件失败：${err.message ?: "未知错误"}")
+                }
             }
         }
     }
@@ -113,23 +127,23 @@ fun SourcesScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val xml = viewModel.exportOpmlXml()
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(xml) }
+                    val xml = viewModel.exportOpmlXml()
+                    writeTextToUri(context.contentResolver, uri, xml)
                 }.onSuccess {
                     snackbarHostState.showSnackbar("OPML 订阅列表已导出")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("导出 OPML 失败：${err.message ?: "未知错误"}")
                 }
             }
         }
     }
 
-    LaunchedEffect(state.feedbackMessage) {
-        val msg = state.feedbackMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearFeedback()
-        }
-    }
+    FeedbackSnackbarEffect(
+        message = state.feedbackMessage,
+        snackbarHostState = snackbarHostState,
+        onConsumed = { viewModel.clearFeedback() }
+    )
 
     val groupedFeeds = remember(state.feeds, state.categories) {
         val map = linkedMapOf<String, MutableList<FeedWithUnreadCountRow>>()
@@ -422,6 +436,7 @@ fun SourcesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -659,19 +674,26 @@ private fun AddFeedDialog(
                         Spacer(modifier = Modifier.height(12.dp))
                         MonospaceMetaTag(text = "DISCOVERED FEEDS (${candidates.size})", color = colors.accent)
                         Spacer(modifier = Modifier.height(6.dp))
-                        candidates.forEach { cand ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .clickable { onSelectCandidate(cand.feedUrl) },
-                                shape = RoundedCornerShape(4.dp),
-                                color = colors.surface,
-                                border = BorderStroke(0.75.dp, colors.divider)
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(cand.title, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = colors.textPrimary)
-                                    MonospaceMetaTag(text = cand.feedUrl, color = colors.textMuted)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            candidates.forEach { cand ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clickable { onSelectCandidate(cand.feedUrl) },
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = colors.surface,
+                                    border = BorderStroke(0.75.dp, colors.divider)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(cand.title, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = colors.textPrimary)
+                                        MonospaceMetaTag(text = cand.feedUrl, color = colors.textMuted)
+                                    }
                                 }
                             }
                         }
@@ -772,7 +794,7 @@ private fun CategoryManagerDialog(
                                 color = colors.textPrimary,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable {
+                                    .clickable(enabled = cat.name != PromptDefaults.UNCATEGORIZED) {
                                         editingCategory = cat
                                         renameText = cat.name
                                     }

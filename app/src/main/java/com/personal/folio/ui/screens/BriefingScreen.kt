@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -41,7 +43,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +63,9 @@ import com.personal.folio.ui.components.DoubleMastheadRule
 import com.personal.folio.ui.components.EditorialCitationPill
 import com.personal.folio.ui.components.EditorialEmptyState
 import com.personal.folio.ui.components.EditorialHairline
+import com.personal.folio.ui.components.FeedbackSnackbarEffect
 import com.personal.folio.ui.components.MonospaceMetaTag
+import com.personal.folio.ui.components.formatHourMinute
 import com.personal.folio.ui.components.formatMastheadDate
 import com.personal.folio.ui.theme.FolioTheme
 import com.personal.folio.ui.viewmodel.BriefingViewModel
@@ -86,13 +89,11 @@ fun BriefingScreen(
         onPauseOrDispose {}
     }
 
-    LaunchedEffect(state.statusMessage, state.errorMessage) {
-        val msg = state.errorMessage ?: state.statusMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearFeedback()
-        }
-    }
+    FeedbackSnackbarEffect(
+        message = state.errorMessage ?: state.statusMessage,
+        snackbarHostState = snackbarHostState,
+        onConsumed = { viewModel.clearFeedback() }
+    )
 
     val (mastheadDate, mastheadWeekday) = formatMastheadDate(state.selectedBriefing?.dateString)
     val currentIndex = state.briefings.indexOfFirst { it.id == state.selectedBriefing?.id }
@@ -254,7 +255,7 @@ fun BriefingScreen(
                     shape = RoundedCornerShape(4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accent,
-                        contentColor = if (colors.isDark) colors.background else colors.background
+                        contentColor = colors.background
                     ),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp)
                 ) {
@@ -285,7 +286,7 @@ fun BriefingScreen(
                     )
                 }
             } else {
-                items(parsed.sections, key = { it.title }) { section ->
+                itemsIndexed(parsed.sections, key = { idx, s -> "${idx}_${s.title}" }) { _, section ->
                     BriefingSectionCard(
                         section = section,
                         bodyFontSize = bodyFontSize,
@@ -353,6 +354,7 @@ fun BriefingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -373,6 +375,7 @@ fun BriefingScreen(
                 } else {
                     state.briefings.forEach { item ->
                         val isSelected = item.id == state.selectedBriefing?.id
+                        val timeText = formatHourMinute(item.createdAt)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -386,7 +389,7 @@ fun BriefingScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = item.dateString,
+                                    text = if (timeText.isNotEmpty()) "${item.dateString} · $timeText" else item.dateString,
                                     fontFamily = FontFamily.Serif,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 16.sp,

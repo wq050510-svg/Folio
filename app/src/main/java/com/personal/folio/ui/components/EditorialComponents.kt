@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -170,6 +172,26 @@ fun EditorialEmptyState(
             }
         }
     }
+}
+
+@Composable
+fun FeedbackSnackbarEffect(
+    message: String?,
+    snackbarHostState: SnackbarHostState,
+    onConsumed: () -> Unit
+) {
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message)
+            onConsumed()
+        }
+    }
+}
+
+fun formatHourMinute(epochMillis: Long): String {
+    if (epochMillis <= 0L) return ""
+    val time = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalTime()
+    return time.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH))
 }
 
 fun formatRelativeTime(epochMillis: Long): String {

@@ -353,25 +353,32 @@ fun FeedScreen(
             ) {
                 if (state.articles.isEmpty()) {
                     val hasFeeds = state.feeds.isNotEmpty()
+                    val isStarredView = state.filter is FeedFilter.Starred
                     EditorialEmptyState(
                         title = when {
+                            isStarredView && state.unreadOnly -> "暂无未读星标文章"
+                            isStarredView -> "暂无星标文章"
                             state.unreadOnly -> "未读篇目已清零"
                             hasFeeds -> "已订阅 ${state.feeds.size} 个信源"
                             else -> "尚无文章入刊"
                         },
                         subtitle = when {
+                            isStarredView && state.unreadOnly -> "当前星标栏目下没有未读文章，可关闭「仅未读」查看全部收藏。"
+                            isStarredView -> "在文章列表向右滑动或点击星标图标，即可将好文章加入收藏。"
                             state.unreadOnly -> "当前筛选下没有未读文章，享受这份安静。"
                             hasFeeds -> "点击下方按钮或下拉刷新，即可拉取各订阅源的最新文章（海外信源请在「设置」开启 RSS 代理）。"
                             else -> "前往「订阅源」添加 RSS 链接、探测网站主页或导入 OPML，下拉即可静默同步全文。"
                         },
                         actionLabel = when {
                             state.unreadOnly -> "查看全部文章"
+                            isStarredView -> "返回全部信息流"
                             hasFeeds -> if (state.isRefreshing) "正在拉取文章…" else "立即拉取最新文章"
                             else -> "添加订阅源"
                         },
                         onAction = {
                             when {
                                 state.unreadOnly -> viewModel.toggleUnreadOnly()
+                                isStarredView -> viewModel.setFilter(FeedFilter.All)
                                 hasFeeds -> viewModel.refreshFeeds()
                                 else -> onNavigateToSources()
                             }
